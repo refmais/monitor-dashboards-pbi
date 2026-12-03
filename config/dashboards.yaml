@@ -1,0 +1,51 @@
+# Dashboards monitorados.
+# - workspace_id / report_id: tirados da URL do relatório
+#   https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/...
+# - nome (opcional): se omitido, usa o nome do relatório no Power BI.
+# - max_age_hours (opcional): só vale para modelos SEM agendamento
+#   (atualizados por API, pipeline ou à mão); padrão = defaults.max_age_hours.
+
+timezone: America/Sao_Paulo
+
+defaults:
+  max_age_hours: 24          # idade máxima aceita quando o modelo não tem agendamento
+  pending_minutes: 30        # horário agendado há menos de X min sem iniciar = "na fila", não falha
+  stuck_minutes: 120         # atualização rodando há mais de X min = "possivelmente travada"
+
+clientes:
+  - nome: ZEISS
+    dashboards:
+      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4
+        report_id: ddc9b1cd-b8fa-4bfd-a5b9-c42a481cef9f
+      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4
+        report_id: 8352bfd0-7256-4944-9cef-197e507d1c29
+      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4
+        report_id: 11460bff-5758-4a14-9b31-13802cb5d237
+
+  - nome: TETRAPAK
+    dashboards:
+      - workspace_id: 81840253-0f1e-4a8c-b4f4-f9670685a3e0
+        report_id: 32849cc0-86ab-46b6-8d8b-138b10088a70
+
+  - nome: TECBAN
+    dashboards:
+      - workspace_id: 881bb279-dd28-4925-98d5-109b5c9c5279
+        report_id: 51cba146-7af4-4e7e-9ea4-53b40cac6b77
+      - workspace_id: 881bb279-dd28-4925-98d5-109b5c9c5279
+        report_id: 19c1e3fd-0b2c-4e9b-be16-9707bc197f4d
+      - workspace_id: 881bb279-dd28-4925-98d5-109b5c9c5279
+        report_id: 54670120-b5ad-4228-af90-62e901dc2a30
+      - workspace_id: 881bb279-dd28-4925-98d5-109b5c9c5279
+        report_id: e3e5e5df-f198-43bf-bb11-af0adc0f3d8f
+      - workspace_id: 881bb279-dd28-4925-98d5-109b5c9c5279
+        report_id: b7cc179d-1198-4dee-9be0-0f8a19b5c204
+
+  - nome: GIGA+
+    dashboards:
+      - workspace_id: 233d13b7-a2c8-4037-931b-75edacde5613
+        report_id: c732b044-6b7f-4f6a-b202-ccd6b532839f
+
+  - nome: GOMES DA COSTA
+    dashboards:
+      - workspace_id: 317e5c42-dd82-44a8-a3bb-b3441cb980b9
+        report_id: c16dcb92-2430-4345-829d-f718aee07301

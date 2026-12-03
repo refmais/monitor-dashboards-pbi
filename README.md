@@ -1,0 +1,130 @@
+# Monitor de atualização dos dashboards (Power BI → Google Chat)
+
+Todo dia às **09:30 (Brasília)** este projeto confere se os dashboards Power BI dos clientes
+foram atualizados e envia um card num espaço do Google Chat. Quando um dashboard não está em
+dia, o card traz a **causa provável** e **o que fazer**.
+
+Clientes monitorados hoje: **ZEISS (3)**, **TETRAPAK (1)**, **TECBAN (5)**, **GIGA+ (1)** e
+**GOMES DA COSTA (1)**, num total de 11 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
+
+## Como funciona
+
+```mermaid
+flowchart LR
+    A[GitHub Actions<br/>cron 09:15 BRT] --> B[espera até 09:30]
+    B --> C[API REST Power BI<br/>service principal]
+    C --> D{para cada relatório}
+    D --> E[relatório → modelo semântico]
+    E --> F[histórico de atualização<br/>+ agendamento]
+    F --> G[regras de diagnóstico]
+    G --> H[card no Google Chat]
+```
+
+1. Para cada relatório, descobre o modelo semântico (dataset) por trás dele. Se vários
+   relatórios usam o mesmo modelo (comum na TECBAN), o modelo é consultado uma vez só.
+2. Lê o **agendamento** do modelo e calcula o último horário em que ele deveria ter rodado
+   (respeitando os dias da semana e o fuso do agendamento).
+3. Lê o **histórico de atualizações** e compara: houve sucesso depois desse horário?
+4. Se não houve, classifica o motivo:
+
+| Ícone | Situação | Exemplo de causa provável |
+|---|---|---|
+| ✅ | Atualizado | — |
+| 🔄 | Atualizando agora (ou travado há mais de 2 h) | atualização lenta ou presa |
+| ⏳ | Agendado há menos de 30 min e ainda na fila | fila da capacidade |
+| ❌ | Última atualização falhou | credencial expirada, gateway offline, timeout, memória, coluna renomeada na fonte… |
+| ⚠️ | Horário passou e nada rodou | dono do modelo sem licença ou desligado, capacidade pausada |
+| ⛔ | Agendamento desativado | Power BI desligou após 4 falhas seguidas, ou 2 meses sem acesso |
+| 🔒 | Monitor sem acesso | app não é membro do workspace, ou relatório excluído |
+| 🔗 | DirectQuery/Live | sempre atual, nada a checar |
+
+O catálogo completo de erros e ações está em [`docs/DIAGNOSTICOS.md`](docs/DIAGNOSTICOS.md).
+
+Se o próprio monitor quebrar (segredo vencido, API fora), ele manda uma mensagem 🚨 avisando.
+A falta de alerta nunca significa que está tudo bem sem que a checagem tenha rodado.
+
+### Exemplo de mensagem
+
+> **Status de atualização dos dashboards** · 03/12/2026 09:30 · 9/11 em dia
+>
+> **TECBAN · 4/5 em dia**
+> ❌ **Funil TecBan** — Falhou hoje 07:01 (2ª falha seguida)
+> **Causa provável:** Credenciais da fonte de dados expiradas ou inválidas
+> **O que fazer:** Reautenticar em Configurações do modelo semântico → Credenciais da fonte de dados…
+> ✅ Mídia TecBan — Atualizado hoje 07:12
+> …
+>
+> **ZEISS · 3/3 em dia**
+> ✅ …
+
+Cada linha é clicável e abre o relatório.
+
+## Estrutura
+
+```
+config/dashboards.yaml          lista de clientes e relatórios (editar aqui)
+src/monitor/powerbi.py          cliente da API REST do Power BI
+src/monitor/diagnose.py         regras de status + catálogo de causas prováveis
+src/monitor/gchat.py            monta e envia o card do Google Chat
+src/monitor/main.py             orquestra tudo (CLI)
+.github/workflows/checagem-diaria.yml   agendamento diário
+tests/                          testes offline (pytest)
+docs/SETUP.md                   passo a passo de configuração (Azure, Power BI, Chat, GitHub)
+docs/DIAGNOSTICOS.md            catálogo de erros
+```
+
+## Configuração
+
+O passo a passo completo está em [`docs/SETUP.md`](docs/SETUP.md). Em resumo:
+
+1. **App no Microsoft Entra ID** (service principal) com um client secret.
+2. **Admin do Power BI** libera "Service principals can use Fabric APIs" para um grupo de segurança que contenha o app.
+3. **Adicionar o app como Colaborador** nos 5 workspaces.
+4. **Webhook** no espaço do Google Chat.
+5. **4 secrets no GitHub**: `PBI_TENANT_ID`, `PBI_CLIENT_ID`, `PBI_CLIENT_SECRET`, `GCHAT_WEBHOOK_URL`.
+
+## Adicionar ou remover um dashboard
+
+Edite `config/dashboards.yaml`. Os IDs vêm da URL do relatório:
+
+```
+https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/...
+```
+
+```yaml
+  - nome: NOVO CLIENTE
+    dashboards:
+      - workspace_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+        report_id: yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy
+        nome: Painel de Mídia        # opcional; senão usa o nome do Power BI
+        max_age_hours: 48            # opcional; só p/ modelos sem agendamento
+```
+
+Lembre de adicionar o app do monitor como Colaborador no workspace novo.
+
+## Rodar localmente
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env    # preencher
+set -a; source .env; set +a
+PYTHONPATH=src python -m monitor.main --dry-run      # imprime o card sem enviar
+PYTHONPATH=src python -m monitor.main                # envia
+PYTHONPATH=src pytest -q                             # testes
+```
+
+Para disparar manualmente no GitHub: **Actions → Checagem diária dos dashboards → Run workflow**.
+O resultado detalhado de cada execução fica salvo como artefato `resultado-<id>` por 30 dias.
+
+## Limitações conhecidas
+
+- **Horário:** crons do GitHub podem atrasar. O job dispara 09:15 e espera até 09:30. Atrasos
+  de até 15 min ficam invisíveis; acima disso, a mensagem sai com o atraso. Se a pontualidade
+  for crítica, dá para disparar o workflow por um agendador externo (`workflow_dispatch` via API).
+- **Inatividade:** o GitHub desativa workflows agendados de repositórios sem commits há 60 dias.
+  Se isso acontecer, basta reativar na aba Actions.
+- **Dataflows:** o monitor checa o modelo semântico. Se um dataflow anterior falhar e o modelo
+  atualizar "com sucesso" sobre dados velhos, ele aparece como ✅. A checagem de dataflows é
+  uma evolução prevista.
+- **Workspaces em outro tenant:** se algum cliente hospeda o workspace no tenant dele, o app
+  precisa existir e ter acesso naquele tenant.
