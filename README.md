@@ -11,7 +11,7 @@ Clientes monitorados hoje: **ZEISS (3)**, **TETRAPAK (1)**, **TECBAN (5)**, **GI
 
 ```mermaid
 flowchart LR
-    A[GitHub Actions<br/>cron 09:15 BRT] --> B[espera até 09:30]
+    A[Cloud Scheduler<br/>09:30 BRT] --> B[job Cloud Run<br/>monitor-dashboards]
     B --> C[API REST Power BI<br/>service principal]
     C --> D{para cada relatório}
     D --> E[relatório → modelo semântico]
@@ -67,7 +67,8 @@ src/monitor/powerbi.py          cliente da API REST do Power BI
 src/monitor/diagnose.py         regras de status + catálogo de causas prováveis
 src/monitor/gchat.py            monta e envia o card do Google Chat
 src/monitor/main.py             orquestra tudo (CLI)
-.github/workflows/checagem-diaria.yml   agendamento diário
+.github/workflows/testes.yml   roda os testes a cada push
+Dockerfile, scripts/implantar_gcp.sh   imagem e implantação no Google Cloud
 tests/                          testes offline (pytest)
 docs/SETUP.md                   passo a passo de configuração (Azure, Power BI, Chat, GitHub)
 docs/DIAGNOSTICOS.md            catálogo de erros
@@ -81,7 +82,10 @@ O passo a passo completo está em [`docs/SETUP.md`](docs/SETUP.md). Em resumo:
 2. **Admin do Power BI** libera "Service principals can use Fabric APIs" para um grupo de segurança que contenha o app.
 3. **Adicionar o app como Colaborador** nos 5 workspaces.
 4. **Webhook** no espaço do Google Chat.
-5. **4 secrets no GitHub**: `PBI_TENANT_ID`, `PBI_CLIENT_ID`, `PBI_CLIENT_SECRET`, `GCHAT_WEBHOOK_URL`.
+5. **Código no GitHub**, enviado pelo Cloud Shell.
+6. **4 segredos no Secret Manager** (projeto `gdc-zeiss-tecban`): `pbi-tenant-id`, `pbi-client-id`,
+   `pbi-client-secret`, `gchat-webhook-monitor`. Nenhum segredo fica no GitHub.
+7. **`bash scripts/implantar_gcp.sh`** cria o job do Cloud Run e o agendamento das 09:30.
 
 ## Adicionar ou remover um dashboard
 
@@ -113,16 +117,14 @@ PYTHONPATH=src python -m monitor.main                # envia
 PYTHONPATH=src pytest -q                             # testes
 ```
 
-Para disparar manualmente no GitHub: **Actions → Checagem diária dos dashboards → Run workflow**.
-O resultado detalhado de cada execução fica salvo como artefato `resultado-<id>` por 30 dias.
+Para disparar na hora, no Cloud Shell:
+`gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait`.
+Os logs de cada execução ficam no Cloud Run → Jobs → monitor-dashboards.
 
 ## Limitações conhecidas
 
-- **Horário:** crons do GitHub podem atrasar. O job dispara 09:15 e espera até 09:30. Atrasos
-  de até 15 min ficam invisíveis; acima disso, a mensagem sai com o atraso. Se a pontualidade
-  for crítica, dá para disparar o workflow por um agendador externo (`workflow_dispatch` via API).
-- **Inatividade:** o GitHub desativa workflows agendados de repositórios sem commits há 60 dias.
-  Se isso acontecer, basta reativar na aba Actions.
+- **Atualizar o código:** depois de mudar algo (ex.: `config/dashboards.yaml`), faça o push e rode
+  `bash scripts/implantar_gcp.sh` de novo no Cloud Shell para a nova versão valer.
 - **Dataflows:** o monitor checa o modelo semântico. Se um dataflow anterior falhar e o modelo
   atualizar "com sucesso" sobre dados velhos, ele aparece como ✅. A checagem de dataflows é
   uma evolução prevista.

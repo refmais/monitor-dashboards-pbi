@@ -50,26 +50,52 @@ Em cada workspace abaixo: **Gerenciar acesso → Adicionar pessoas ou grupos** �
 
 Se a opção não aparecer, o admin do Google Workspace precisa permitir webhooks de entrada.
 
-## 5. Subir no GitHub e configurar os secrets
+## 5. Subir o código no GitHub (pelo Cloud Shell)
+
+Mesmo caminho do motor de reports: Cloud Shell da conta ferramentas@
+(https://shell.cloud.google.com/?project=gdc-zeiss-tecban).
+
+1. Crie o repositório vazio `monitor-dashboards-pbi` (privado) na organização do GitHub.
+2. No Cloud Shell, envie o `monitor-dashboards-pbi.zip` (menu ⋮ → Fazer upload) e rode:
 
 ```bash
+cd ~ && unzip -q monitor-dashboards-pbi.zip && cd monitor-dashboards-pbi
 git remote add origin git@github.com:<org>/monitor-dashboards-pbi.git
 git push -u origin main
 ```
 
-No repositório: **Settings → Secrets and variables → Actions → New repository secret** e crie:
+## 6. Guardar os segredos no Secret Manager
 
-| Secret | Valor |
-|---|---|
-| `PBI_TENANT_ID` | ID do diretório (passo 1) |
-| `PBI_CLIENT_ID` | ID do aplicativo (passo 1) |
-| `PBI_CLIENT_SECRET` | valor do segredo (passo 1) |
-| `GCHAT_WEBHOOK_URL` | URL do webhook (passo 4) |
+No Cloud Shell. O `read -rsp` não mostra o valor na tela nem deixa no histórico:
 
-## 6. Testar
+```bash
+gcloud config set project gdc-zeiss-tecban
+for s in pbi-tenant-id pbi-client-id pbi-client-secret gchat-webhook-monitor; do
+  read -rsp "Valor de $s: " V; echo
+  printf '%s' "$V" | gcloud secrets create "$s" --data-file=- 2>/dev/null \
+    || printf '%s' "$V" | gcloud secrets versions add "$s" --data-file=-
+  unset V
+done
+```
 
-**Actions → Checagem diária dos dashboards → Run workflow**. Em ~1 min o card chega no espaço.
-Na execução manual, o script não espera até 09:30. Depois disso, a execução diária roda sozinha.
+## 7. Implantar e agendar
+
+```bash
+cd ~/monitor-dashboards-pbi
+bash scripts/implantar_gcp.sh
+```
+
+O script cria a conta de serviço `monitor-dashboards`, dá acesso aos 4 segredos, gera a imagem,
+cria o job `monitor-dashboards` no Cloud Run (região southamerica-east1) e o agendamento diário
+às 09:30 (America/Sao_Paulo) no Cloud Scheduler.
+
+## 8. Testar
+
+```bash
+gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait
+```
+
+Em ~1 min o card chega no espaço do Chat. Depois disso, a execução diária roda sozinha.
 
 ## Problemas comuns na configuração
 
@@ -78,4 +104,5 @@ Na execução manual, o script não espera até 09:30. Depois disso, a execuçã
 | 🚨 com `HTTP 400/401 em token` | tenant, client ID ou secret errados, ou secret vencido |
 | 🔒 em todos os relatórios | passo 2 não aplicado (ou ainda propagando) |
 | 🔒 em um cliente só | app não foi adicionado àquele workspace |
-| Nada chega no Chat | URL do webhook errada; ver o log da action |
+| Nada chega no Chat | URL do webhook errada; ver os logs do job no Cloud Run |
+| Script para com "Falta o segredo" | passo 6 não feito para aquele segredo |
