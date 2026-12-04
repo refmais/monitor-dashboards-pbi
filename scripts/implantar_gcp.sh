@@ -20,7 +20,7 @@ gcloud iam service-accounts describe "$SA" >/dev/null 2>&1 || \
   gcloud iam service-accounts create "$SA_NOME" --display-name "Monitor de dashboards Power BI"
 
 for s in pbi-tenant-id pbi-client-id pbi-client-secret gchat-webhook-monitor; do
-  gcloud secrets describe "$s" >/dev/null 2>&1 || { echo "Falta o segredo $s (ver docs/SETUP.md, passo 6)"; exit 1; }
+  gcloud secrets describe "$s" >/dev/null 2>&1 || { echo "Falta o segredo $s (ver docs/DOCUMENTACAO_TECNICA.md, passo 6)"; exit 1; }
   gcloud secrets add-iam-policy-binding "$s" --member "serviceAccount:$SA" \
     --role roles/secretmanager.secretAccessor >/dev/null
 done

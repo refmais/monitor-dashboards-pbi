@@ -4,6 +4,10 @@ Todo dia às **09:30 (Brasília)** este projeto confere se os dashboards Power B
 foram atualizados e envia um card num espaço do Google Chat. Quando um dashboard não está em
 dia, o card traz a **causa provável** e **o que fazer**.
 
+📘 **Documentação completa:** [docs/DOCUMENTACAO_TECNICA.md](docs/DOCUMENTACAO_TECNICA.md). Ela explica
+por que a automação existe, o passo a passo com todos os links, como incluir clientes, a operação e a
+solução de problemas.
+
 Clientes monitorados hoje: **ZEISS (3)**, **TETRAPAK (1)**, **TECBAN (5)**, **GIGA+ (1)** e
 **GOMES DA COSTA (1)**, num total de 11 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
 
@@ -70,13 +74,13 @@ src/monitor/main.py             orquestra tudo (CLI)
 .github/workflows/testes.yml   roda os testes a cada push
 Dockerfile, scripts/implantar_gcp.sh   imagem e implantação no Google Cloud
 tests/                          testes offline (pytest)
-docs/SETUP.md                   passo a passo de configuração (Azure, Power BI, Chat, GitHub)
+docs/DOCUMENTACAO_TECNICA.md    documentação principal (implantação, operação, problemas)
 docs/DIAGNOSTICOS.md            catálogo de erros
 ```
 
 ## Configuração
 
-O passo a passo completo está em [`docs/SETUP.md`](docs/SETUP.md). Em resumo:
+O passo a passo completo está em [`docs/DOCUMENTACAO_TECNICA.md`](docs/DOCUMENTACAO_TECNICA.md#6-passo-a-passo-da-implantação). Em resumo:
 
 1. **App no Microsoft Entra ID** (service principal) com um client secret.
 2. **Admin do Power BI** libera "Service principals can use Fabric APIs" para um grupo de segurança que contenha o app.
@@ -104,7 +108,8 @@ https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/...
         max_age_hours: 48            # opcional; só p/ modelos sem agendamento
 ```
 
-Lembre de adicionar o app do monitor como Colaborador no workspace novo.
+Lembre de adicionar o app do monitor como Colaborador no workspace novo e de rodar
+`bash scripts/implantar_gcp.sh` para a mudança valer (detalhes na [seção 7](docs/DOCUMENTACAO_TECNICA.md#7-como-incluir-ou-remover-clientes-e-dashboards)).
 
 ## Rodar localmente
 

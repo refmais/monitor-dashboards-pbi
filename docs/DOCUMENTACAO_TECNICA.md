@@ -1,0 +1,429 @@
+# Monitor de atualização dos dashboards · Documentação técnica
+
+> Documento principal do projeto. Explica por que a automação existe, como ela funciona, como foi
+> implantada (com todos os links), como incluir clientes e como resolver problemas.
+> Última revisão: 04/12/2026.
+
+## Sumário
+
+1. [Por que esta automação existe](#1-por-que-esta-automação-existe)
+2. [O que se ganha com ela](#2-o-que-se-ganha-com-ela)
+3. [Como funciona](#3-como-funciona)
+4. [Como ler o card no Google Chat](#4-como-ler-o-card-no-google-chat)
+5. [Onde fica cada coisa (links)](#5-onde-fica-cada-coisa-links)
+6. [Passo a passo da implantação](#6-passo-a-passo-da-implantação)
+7. [Como incluir ou remover clientes e dashboards](#7-como-incluir-ou-remover-clientes-e-dashboards)
+8. [Operação do dia a dia](#8-operação-do-dia-a-dia)
+9. [Manutenção programada](#9-manutenção-programada)
+10. [Solução de problemas](#10-solução-de-problemas)
+11. [Segurança](#11-segurança)
+12. [Perguntas frequentes](#12-perguntas-frequentes)
+13. [Limitações e próximos passos](#13-limitações-e-próximos-passos)
+
+---
+
+## 1. Por que esta automação existe
+
+Os dashboards de Power BI dos clientes (ZEISS, TETRAPAK, TECBAN, GIGA+ e GOMES DA COSTA) dependem de
+atualizações agendadas que puxam dados de várias fontes (plataformas de mídia, BigQuery, planilhas etc.).
+Quando uma atualização falha, **nada avisa o time**:
+
+- o Power BI só manda e-mail para o **dono do modelo semântico**, que nem sempre é quem acompanha o cliente,
+  e esse e-mail se perde fácil;
+- quando a atualização **nem chega a rodar** (dono sem licença, agendamento desligado), não há e-mail nenhum;
+- o problema costuma ser descoberto **pelo cliente**, ao ver números velhos numa reunião ou num report;
+- conferir à mão 11 relatórios em 5 workspaces todos os dias toma tempo e é fácil esquecer.
+
+A automação faz essa conferência todo dia às **09:30**, antes do horário em que os clientes normalmente
+abrem os dashboards, e avisa no espaço **Status Dashboards** do Google Chat.
+
+## 2. O que se ganha com ela
+
+| Antes | Com o monitor |
+|---|---|
+| Falha descoberta pelo cliente ou dias depois | Aviso no mesmo dia, às 09:30 |
+| Conferência manual, relatório por relatório | Zero trabalho manual; um card com tudo |
+| "Não atualizou" e começa a investigação do zero | **Causa provável** e **o que fazer** já no aviso |
+| Só o dono do modelo recebia e-mail de falha | O time todo vê no mesmo espaço |
+| Agendamento desligado passava despercebido por semanas | Aparece como ⛔ no dia seguinte |
+| Incluir um cliente novo na rotina dependia de alguém lembrar | Uma linha no arquivo de configuração |
+
+Outros pontos:
+- **Custo praticamente zero.** Roda cerca de 1 minuto por dia no Google Cloud, no mesmo projeto do motor de reports.
+- **Sem senhas no código.** Tudo que é sigiloso fica no Secret Manager.
+- **Nunca fica em silêncio.** Se o próprio monitor falhar, ele manda um aviso 🚨. Não receber nada às 09:30 já é sinal de problema.
+
+## 3. Como funciona
+
+```mermaid
+flowchart LR
+    A[Cloud Scheduler<br/>todo dia 09:30] --> B[Job Cloud Run<br/>monitor-dashboards]
+    S[(Secret Manager<br/>4 segredos)] --> B
+    B -->|app monitor-dashboards-pbi| C[API do Power BI]
+    C --> D[para cada relatório:<br/>modelo, agendamento<br/>e histórico]
+    D --> E[regras de diagnóstico]
+    E --> F[card no Google Chat<br/>Status Dashboards]
+```
+
+Para cada relatório listado em `config/dashboards.yaml`:
+
+1. Descobre qual **modelo semântico** alimenta o relatório. Relatórios que usam o mesmo modelo
+   (comum na TECBAN) são consultados uma vez só.
+2. Lê o **agendamento** do modelo e calcula o último horário em que ele deveria ter rodado. Respeita os
+   dias da semana: se o agendamento é só em dias úteis, na segunda-feira ele espera o horário de sexta.
+3. Lê o **histórico de atualizações** e verifica se houve sucesso depois desse horário.
+4. Se não houve, identifica o caso (falhou, não rodou, está rodando, desligado…) e, quando falhou,
+   compara a mensagem de erro com um catálogo de causas conhecidas (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)).
+5. Monta um card único com todos os clientes e envia ao Google Chat.
+
+**Peças do sistema**
+
+| Peça | O que é | Onde |
+|---|---|---|
+| App `monitor-dashboards-pbi` | "Usuário robô" que o monitor usa para ler o Power BI | Microsoft Entra ID da R.E.F. |
+| Grupo `sg-powerbi-api` | Grupo que contém o app; é ele que o Power BI libera para usar a API | Microsoft Entra ID |
+| Configuração de locatário | "Service principals can call Fabric public APIs", liberada só para o grupo | Portal de administração do Power BI |
+| Acesso aos workspaces | App como **Colaborador** em cada workspace monitorado | Power BI → Gerenciar acesso |
+| Webhook | Endereço que permite postar no espaço do Chat | Google Chat → Status Dashboards |
+| Código | Python, este repositório | GitHub `refmais/monitor-dashboards-pbi` |
+| Segredos | 4 valores (IDs, segredo do app, webhook) | Secret Manager, projeto `gdc-zeiss-tecban` |
+| Job | Executa o código | Cloud Run Jobs, `monitor-dashboards`, região `southamerica-east1` |
+| Agendamento | Dispara o job às 09:30 (America/Sao_Paulo) | Cloud Scheduler, `monitor-dashboards` |
+
+## 4. Como ler o card no Google Chat
+
+O card tem um resumo no topo (ex.: "9/11 em dia") e uma seção por cliente. Clientes com problema aparecem
+primeiro. Cada linha abre o relatório no Power BI.
+
+| Ícone | Significa | Precisa agir? |
+|---|---|---|
+| ✅ | Atualizado depois do último horário agendado | Não |
+| 🔗 | Conexão direta (DirectQuery/Live): dados sempre atuais | Não |
+| ⏳ | Horário agendado há menos de 30 min; está na fila | Não, só acompanhar |
+| 🔄 | Atualizando agora. Se passar de 2 h, aparece como "possivelmente travada" | Só se travada |
+| ❌ | A última atualização **falhou**. O card mostra a causa provável, o que fazer e quantas falhas seguidas | **Sim** |
+| ⚠️ | O horário passou e **nada rodou** | **Sim** |
+| ⛔ | **Agendamento desligado** (o Power BI desliga sozinho após 4 falhas seguidas) | **Sim** |
+| 🔒 | O monitor **não tem acesso** ao relatório | **Sim**: ver [seção 10](#10-solução-de-problemas) |
+| 🚨 | O **próprio monitor** não conseguiu rodar | **Sim**: ver [seção 10](#10-solução-de-problemas) |
+
+## 5. Onde fica cada coisa (links)
+
+**Microsoft (conta R.E.F. COMUNICAÇÃO LTDA)**
+
+| O quê | Link |
+|---|---|
+| Registros de aplicativo (app `monitor-dashboards-pbi`) | https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade (aba **Todos os aplicativos**) |
+| Grupos (grupo `sg-powerbi-api`) | https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups |
+| Funções e administradores (quem é Administrador do Fabric) | https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles |
+| Configurações do locatário do Power BI (só admin) | https://app.powerbi.com/admin-portal/tenantSettings |
+
+**Power BI: workspaces monitorados**
+
+| Cliente | Workspace |
+|---|---|
+| ZEISS | https://app.powerbi.com/groups/89efe498-9f56-4354-b0b4-032f3a88d8f4/list |
+| TETRAPAK | https://app.powerbi.com/groups/81840253-0f1e-4a8c-b4f4-f9670685a3e0/list |
+| TECBAN | https://app.powerbi.com/groups/881bb279-dd28-4925-98d5-109b5c9c5279/list |
+| GIGA+ | https://app.powerbi.com/groups/233d13b7-a2c8-4037-931b-75edacde5613/list |
+| GOMES DA COSTA | https://app.powerbi.com/groups/317e5c42-dd82-44a8-a3bb-b3441cb980b9/list |
+
+**Google**
+
+| O quê | Link |
+|---|---|
+| Google Chat (espaço **Status Dashboards**) | https://chat.google.com |
+| Cloud Shell da conta ferramentas@ | https://shell.cloud.google.com/?project=gdc-zeiss-tecban |
+| Secret Manager (lista dos segredos) | https://console.cloud.google.com/security/secret-manager?project=gdc-zeiss-tecban |
+| Segredo `pbi-tenant-id` | https://console.cloud.google.com/security/secret-manager/secret/pbi-tenant-id/versions?project=gdc-zeiss-tecban |
+| Segredo `pbi-client-id` | https://console.cloud.google.com/security/secret-manager/secret/pbi-client-id/versions?project=gdc-zeiss-tecban |
+| Segredo `pbi-client-secret` | https://console.cloud.google.com/security/secret-manager/secret/pbi-client-secret/versions?project=gdc-zeiss-tecban |
+| Segredo `gchat-webhook-monitor` | https://console.cloud.google.com/security/secret-manager/secret/gchat-webhook-monitor/versions?project=gdc-zeiss-tecban |
+| Job no Cloud Run (execuções e logs) | https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban |
+| Agendamento (Cloud Scheduler) | https://console.cloud.google.com/cloudscheduler?project=gdc-zeiss-tecban |
+
+**GitHub**
+
+| O quê | Link |
+|---|---|
+| Repositório | https://github.com/refmais/monitor-dashboards-pbi |
+
+**Pessoas**
+
+| Papel | Quem |
+|---|---|
+| Administrador do Fabric/Power BI (configurações de locatário) | Murilo Moreno, `suporte@refmais.com.br` |
+| Conta usada no Google Cloud e no envio ao GitHub | `ferramentas@` |
+
+## 6. Passo a passo da implantação
+
+Registro de como o monitor foi montado. Também serve para refazer do zero, se preciso.
+
+### Passo 1: criar o app no Microsoft Entra ID
+
+1. Abrir https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade.
+   Atenção: é **Registros de aplicativo**, não *Aplicativos empresariais*.
+2. **+ Novo registro** → Nome `monitor-dashboards-pbi` → **Contas somente neste diretório organizacional**
+   → URI de redirecionamento em branco → **Registrar**.
+3. Na **Visão geral**, quadro **Essenciais**, ficam os dois IDs:
+   - **ID do aplicativo (cliente)** → vai para o segredo `pbi-client-id`
+   - **ID do diretório (locatário)** → vai para o segredo `pbi-tenant-id`
+4. Menu **Certificados e segredos** → **+ Novo segredo do cliente** → validade **24 meses** → **Adicionar**.
+   Copiar a coluna **Valor** na hora (não a coluna *ID do segredo*). Ela só aparece uma vez e vai para o
+   segredo `pbi-client-secret`.
+
+> Não é preciso adicionar "Permissões de API" no app. O acesso vem do grupo (passo 2) e dos workspaces (passo 3).
+
+### Passo 2: liberar o app no Power BI
+
+**2a. Grupo de segurança**
+1. Abrir https://entra.microsoft.com/#view/Microsoft_AAD_IAM/GroupsManagementMenuBlade/~/AllGroups
+2. **+ Novo grupo** → Tipo **Segurança** → Nome `sg-powerbi-api` → Membros: adicionar `monitor-dashboards-pbi` → **Criar**.
+
+**2b. Configuração de locatário (só o Administrador do Fabric)**
+1. Abrir https://app.powerbi.com/admin-portal/tenantSettings. Quem não é admin só vê
+   *Configurações de capacidade* e *Ajuda + suporte*.
+2. Usar a caixa **Pesquisar da própria página** (não a busca geral do Power BI no topo) e digitar
+   `service principals`.
+3. Abrir **Service principals can call Fabric public APIs** (nome antigo: *Service principals can use Fabric APIs*)
+   → **Habilitado** → **Grupos de segurança específicos** → `sg-powerbi-api` → **Aplicar**.
+4. Pode levar até 15 min para valer.
+
+> Para ver quem é o Administrador do Fabric: https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles
+> → buscar "Fabric" → **clicar no nome** "Administrador do Fabric". Hoje é o Murilo Moreno.
+
+### Passo 3: dar acesso aos workspaces
+
+Em cada workspace da [seção 5](#5-onde-fica-cada-coisa-links): **Gerenciar acesso** → **+ Adicionar pessoas
+ou grupos** → buscar `monitor-dashboards-pbi` → papel **Colaborador** → **Adicionar**.
+
+> Visualizador **não basta**: ler o histórico e o agendamento de atualização exige Colaborador ou acima.
+> Se um relatório usar um modelo semântico de **outro** workspace, o app precisa de acesso a esse workspace também.
+
+### Passo 4: webhook do Google Chat
+
+1. Em https://chat.google.com, abrir o espaço **Status Dashboards**.
+2. Clicar no **nome do espaço** → **Apps e integrações** → **Adicionar webhooks**.
+3. Nome `Monitor de dashboards` → **Salvar** → copiar o link (`https://chat.googleapis.com/v1/spaces/...`).
+   Ele vai para o segredo `gchat-webhook-monitor`.
+
+### Passo 5: código no GitHub (pelo Cloud Shell)
+
+1. Criar o repositório vazio e **privado** `monitor-dashboards-pbi` na organização `refmais`
+   (https://github.com/new), sem README.
+2. No Cloud Shell (https://shell.cloud.google.com/?project=gdc-zeiss-tecban), fazer upload do zip
+   (menu ⋮ → Fazer upload) e rodar:
+
+```bash
+cd ~ && unzip -q -o monitor-dashboards-pbi.zip && cd monitor-dashboards-pbi
+ORIGEM=$(git -C ~/refmais-reports remote get-url origin)
+git remote add origin "$(echo "$ORIGEM" | sed -E 's#[^/:]+(\.git)?$#monitor-dashboards-pbi.git#')"
+git push -u origin main
+```
+
+(O endereço é montado a partir do repositório do motor de reports, para usar o mesmo login.)
+
+### Passo 6: guardar os 4 valores no Secret Manager
+
+| Segredo | Valor | É sigiloso? |
+|---|---|---|
+| `pbi-tenant-id` | ID do diretório (locatário) | Não |
+| `pbi-client-id` | ID do aplicativo (cliente) | Não |
+| `pbi-client-secret` | Valor do segredo do cliente | **Sim** |
+| `gchat-webhook-monitor` | Link do webhook | **Sim** |
+
+**Forma recomendada (pelo navegador), que vale para os 4:**
+1. Abrir o link do segredo na [seção 5](#5-onde-fica-cada-coisa-links).
+2. **+ NOVA VERSÃO** → colar o valor em **Valor do secret** → marcar **Desativar todas as versões anteriores**
+   → **ADICIONAR NOVA VERSÃO**.
+
+Na primeira vez, os segredos foram criados pelo Cloud Shell (`gcloud secrets create`). Depois de criados,
+é só adicionar versões.
+
+> **Lição aprendida (04/12/2026).** Colar valores no campo escondido do terminal (`read -rsp`) falhou várias
+> vezes no Cloud Shell: o campo pegava o texto do próprio comando. Numa das tentativas, o segredo do app foi
+> digitado na linha de comando e teve de ser descartado e recriado. Por isso, **valores sigilosos vão pela
+> tela do Secret Manager**, nunca pela linha de comando nem pelo chat.
+
+**Conferência sem mostrar os valores** (no Cloud Shell):
+
+```bash
+chk(){ v=$(gcloud secrets versions access latest --secret="$1" 2>/dev/null); [[ "$v" =~ $2 ]] && r="OK" || r="PROBLEMA"; echo "$1: $r (${#v} caracteres)"; unset v; }
+chk pbi-tenant-id '^[0-9a-fA-F-]{36}$'
+chk pbi-client-id '^[0-9a-fA-F-]{36}$'
+chk pbi-client-secret '^[A-Za-z0-9~._-]{30,}$'
+chk gchat-webhook-monitor '^https://chat\.googleapis\.com/v1/spaces/'
+```
+
+O esperado é 4× **OK**: 36, 36, cerca de 40 e cerca de 150 caracteres.
+
+### Passo 7: criar o job e o agendamento
+
+```bash
+cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh
+```
+
+O script ([scripts/implantar_gcp.sh](../scripts/implantar_gcp.sh)):
+- ativa as APIs (Cloud Run, Scheduler, Secret Manager, Cloud Build, Artifact Registry);
+- cria a conta de serviço `monitor-dashboards@gdc-zeiss-tecban.iam.gserviceaccount.com` e dá a ela leitura dos 4 segredos;
+- gera a imagem a partir do `Dockerfile` e cria/atualiza o job `monitor-dashboards` (até 15 min, 1 nova tentativa);
+- cria/atualiza o agendamento `monitor-dashboards` às 09:30, fuso `America/Sao_Paulo`.
+
+Pode ser rodado de novo sem problema: ele só atualiza o que já existe.
+
+### Passo 8: testar
+
+```bash
+gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait
+```
+
+Em cerca de 1 minuto, o card chega no **Status Dashboards**.
+
+## 7. Como incluir ou remover clientes e dashboards
+
+**1) Pegar os IDs na URL do relatório**
+
+```
+https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/<página>?experience=power-bi
+```
+
+Exemplo: em `.../groups/89efe498-...-032f3a88d8f4/reports/ddc9b1cd-...-c42a481cef9f/4ee9a1...`,
+o `workspace_id` é o primeiro código e o `report_id` é o segundo. O pedaço depois (a página) não importa.
+
+**2) Editar `config/dashboards.yaml`**
+
+Para um cliente novo, acrescentar um bloco no fim de `clientes:`:
+
+```yaml
+  - nome: NOVO CLIENTE
+    dashboards:
+      - workspace_id: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+        report_id: yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy
+        nome: Painel de Mídia      # opcional; sem isso usa o nome do relatório no Power BI
+```
+
+Para mais um dashboard de um cliente que já existe, acrescentar só o item (`- workspace_id: ...`) na lista
+`dashboards` dele. Para **remover**, apagar o item. Cuidado com a indentação: são espaços, nunca Tab.
+
+**3) Dar acesso ao app no workspace novo**
+
+Se o workspace ainda não está na lista da seção 5, fazer o **passo 3** nele (app como **Colaborador**).
+Sem isso, o dashboard aparece com 🔒.
+
+**4) Publicar a mudança** (Cloud Shell)
+
+```bash
+cd ~/monitor-dashboards-pbi
+nano config/dashboards.yaml                      # ou editar pelo editor do Cloud Shell
+python3 -c "import yaml; yaml.safe_load(open('config/dashboards.yaml')); print('YAML ok')"
+git add config/dashboards.yaml && git commit -m "Inclui <cliente>" && git push
+bash scripts/implantar_gcp.sh                    # gera a imagem nova com a lista atualizada
+gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait   # testar
+```
+
+> A lista de dashboards vai **dentro da imagem**. Mudar o arquivo no GitHub sem rodar o
+> `implantar_gcp.sh` não muda nada no envio do dia seguinte.
+
+**Opções por dashboard (opcionais)**
+
+| Campo | Para quê | Padrão |
+|---|---|---|
+| `nome` | Nome exibido no card | nome do relatório no Power BI |
+| `max_age_hours` | Idade máxima aceita para modelos **sem agendamento** (atualizados por API ou à mão) | 24 |
+| `pending_minutes` | Tolerância para "na fila" depois do horário agendado | 30 |
+| `stuck_minutes` | A partir de quanto tempo rodando a atualização é considerada travada | 120 |
+
+## 8. Operação do dia a dia
+
+Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
+
+| Quero… | Comando ou caminho |
+|---|---|
+| Rodar agora, fora do horário | `gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait` |
+| Ver as últimas execuções | `gcloud run jobs executions list --job monitor-dashboards --region southamerica-east1 --limit 5` |
+| Ver o log de uma execução | Console: [Job no Cloud Run](https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban) → clicar na execução → **Registros** |
+| Pausar o envio diário | `gcloud scheduler jobs pause monitor-dashboards --location southamerica-east1` |
+| Retomar | `gcloud scheduler jobs resume monitor-dashboards --location southamerica-east1` |
+| Mudar o horário (ex.: 09:00 só em dias úteis) | `gcloud scheduler jobs update http monitor-dashboards --location southamerica-east1 --schedule "0 9 * * 1-5"` |
+| Ver o card sem enviar (teste local) | `PYTHONPATH=src python3 -m monitor.main --dry-run` (precisa das variáveis do `.env.example`) |
+
+**Rotina sugerida quando o card trouxer problemas:**
+1. ❌ → seguir o "O que fazer" do card. Depois de corrigir, atualizar o modelo à mão no Power BI.
+2. ⛔ → corrigir a causa (quase sempre credenciais) e **reativar** o agendamento em Configurações do modelo semântico → Atualização agendada.
+3. ⚠️ → disparar atualização manual. Se não iniciar, verificar o dono do modelo (Configurações → **Assumir** / *Take over*) e refazer as credenciais.
+4. Para conferir que resolveu, rodar o monitor na hora (comando acima).
+
+## 9. Manutenção programada
+
+| Quando | O quê | Como |
+|---|---|---|
+| **Antes de 12/2028** (24 meses após 04/12/2026) | Renovar o segredo do app | No Entra: app → **Certificados e segredos** → **+ Novo segredo do cliente** → copiar o **Valor** → Secret Manager → `pbi-client-secret` → **+ Nova versão** (desativar anteriores) → rodar o teste → excluir o segredo antigo no Entra. Se esquecer, o monitor manda 🚨 com `HTTP 401 em token` no dia em que vencer. |
+| Ao trocar o espaço do Chat | Novo webhook | Passo 4 no espaço novo → nova versão de `gchat-webhook-monitor`. Não precisa reimplantar: o job lê sempre a versão mais recente. |
+| Ao incluir cliente | Ver [seção 7](#7-como-incluir-ou-remover-clientes-e-dashboards) | — |
+| Ao mudar o código | Publicar | `git push` e depois `bash scripts/implantar_gcp.sh` |
+| Se o Administrador do Fabric mudar | Atualizar a seção 5 | — |
+
+## 10. Solução de problemas
+
+| Sintoma | Causa provável | Como resolver |
+|---|---|---|
+| Nada chegou às 09:30 | Agendamento pausado, job falhou antes de enviar ou webhook inválido | Ver o [Cloud Scheduler](https://console.cloud.google.com/cloudscheduler?project=gdc-zeiss-tecban) (está *Ativado*?) e os logs do job |
+| 🚨 com `HTTP 400` ou `401 em token` | Tenant ID, client ID ou segredo do app errados ou **vencidos** | Conferir com o `chk` (passo 6); se preciso, criar segredo novo (seção 9) |
+| 🚨 com `KeyError: 'PBI_...'` | Segredo não chegou ao job | Rodar `bash scripts/implantar_gcp.sh` de novo |
+| 🔒 em **todos** os dashboards | Configuração de locatário (passo 2b) desligada, ainda propagando, ou app fora do grupo `sg-powerbi-api` | Pedir ao Administrador do Fabric para conferir; esperar 15 min |
+| 🔒 em **um cliente** | App não é Colaborador naquele workspace | Passo 3 no workspace |
+| 🔒 em **um dashboard** | Relatório excluído, movido ou com modelo em outro workspace | Conferir a URL e o workspace do modelo |
+| ❌ "Falha não classificada" | Erro fora do catálogo | Ler a mensagem no histórico do modelo; incluir o padrão em `src/monitor/diagnose.py` (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)) |
+| Erro `PERMISSION_DENIED` no `implantar_gcp.sh` | A conta ferramentas@ sem permissão para criar conta de serviço ou papéis no projeto | Pedir a um *Owner* do projeto `gdc-zeiss-tecban` |
+| `implantar_gcp.sh` para com "Falta o segredo" | Algum dos 4 segredos não existe | Passo 6 |
+
+## 11. Segurança
+
+- **O que é sigiloso:** o *Valor* do segredo do app e o link do webhook. Quem tem o segredo lê o histórico
+  de atualização dos workspaces liberados; quem tem o webhook posta no espaço do Chat.
+- **Onde ficam:** só no Secret Manager do projeto `gdc-zeiss-tecban`. Nunca no código, no GitHub, em
+  planilhas, no chat (nem com o Claude) ou digitados na linha de comando.
+- **Se vazar:** segredo do app → excluir no Entra e criar outro (seção 9). Webhook → excluir o webhook no
+  espaço do Chat e criar outro (passo 4).
+- **O que o app consegue fazer:** a liberação de API vale só para o grupo `sg-powerbi-api` e só nos
+  workspaces onde ele foi adicionado. O papel Colaborador permitiria editar conteúdo, mas o código
+  **só faz leituras** (relatório, modelo, agendamento e histórico).
+- **Repositório privado** na organização `refmais`.
+
+## 12. Perguntas frequentes
+
+**Por que 09:30?** Para dar tempo de os agendamentos da madrugada e do começo da manhã terminarem, e
+avisar antes de os clientes abrirem os dashboards. Dá para mudar (seção 8).
+
+**O monitor atualiza o dashboard quando encontra falha?** Não. Ele só avisa e sugere o que fazer. Disparar
+atualizações automaticamente pode piorar casos de credencial ou capacidade.
+
+**Um dashboard atualizado às 06:00 de ontem aparece como ✅ hoje?** Só se o agendamento dele não previa
+nenhum horário entre ontem 06:00 e agora (por exemplo, fim de semana num agendamento de dias úteis).
+O monitor compara com o **último horário agendado**, não com "hoje".
+
+**E os modelos que não têm agendamento?** São aceitos se tiveram sucesso nas últimas 24 h
+(ajustável com `max_age_hours`).
+
+**Por que alguns relatórios da TECBAN sempre têm o mesmo status?** Porque usam o mesmo modelo semântico.
+O monitor consulta o modelo uma vez e repete o resultado.
+
+**Por que o código está no GitHub mas roda no Google Cloud?** O GitHub guarda o código e a documentação.
+A execução no Google Cloud dá horário exato (o agendador do GitHub atrasa) e mantém os segredos no
+Secret Manager, no mesmo padrão do motor de reports.
+
+**Quanto custa?** Praticamente nada: um job de cerca de 1 minuto por dia, um agendamento e 4 segredos,
+todos dentro ou perto das cotas gratuitas do Google Cloud.
+
+## 13. Limitações e próximos passos
+
+- **Dataflows não são checados.** Se um dataflow anterior falhar e o modelo "atualizar com sucesso" sobre
+  dados velhos, o dashboard aparece ✅. Próximo passo: checar também os dataflows de cada workspace.
+- **Não verifica a data dos dados**, só se a atualização rodou. Um modelo pode atualizar certinho e a fonte
+  estar parada (ex.: conector sem dados novos). Possível evolução: consultar a última data de cada modelo.
+- **Workspaces de clientes em outro tenant** exigiriam um app naquele tenant.
+- **Só um espaço de Chat.** Se cada cliente precisar de um espaço próprio, dá para incluir um webhook por cliente.
+
+---
+
+Outros documentos: [README](../README.md) · [Catálogo de diagnósticos](DIAGNOSTICOS.md)
