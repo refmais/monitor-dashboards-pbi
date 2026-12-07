@@ -2,7 +2,7 @@
 
 > Documento principal do projeto. Explica por que a automação existe, como ela funciona, como foi
 > implantada (com todos os links), como incluir clientes e como resolver problemas.
-> Última revisão: 04/12/2026.
+> Última revisão: 07/12/2026.
 
 ## Sumário
 
@@ -107,6 +107,25 @@ primeiro. Cada linha abre o relatório no Power BI.
 | 🔒 | O monitor **não tem acesso** ao relatório | **Sim**: ver [seção 10](#10-solução-de-problemas) |
 | 🚨 | O **próprio monitor** não conseguiu rodar | **Sim**: ver [seção 10](#10-solução-de-problemas) |
 
+### 4.1 Enviar o status no Chat agora (sob demanda)
+
+Além do envio automático das 09:30, dá para mandar o card **a qualquer momento**, por exemplo depois de
+corrigir um dashboard ou antes de uma reunião.
+
+**Opção A: Cloud Shell** (https://shell.cloud.google.com/?project=gdc-zeiss-tecban, conta ferramentas@)
+
+```bash
+bash ~/monitor-dashboards-pbi/scripts/enviar_agora.sh
+```
+
+Leva cerca de 1 minuto e o card chega no espaço **Status Dashboards**.
+
+**Opção B: sem terminal.** Abra o
+[job no Cloud Run](https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban)
+→ botão **EXECUTAR** no topo → confirme. O card chega em cerca de 1 minuto.
+
+> O envio sob demanda **não** altera o envio automático do dia seguinte.
+
 ## 5. Onde fica cada coisa (links)
 
 **Microsoft (conta R.E.F. COMUNICAÇÃO LTDA)**
@@ -157,7 +176,8 @@ primeiro. Cada linha abre o relatório no Power BI.
 
 ## 6. Passo a passo da implantação
 
-Registro de como o monitor foi montado. Também serve para refazer do zero, se preciso.
+Passo a passo completo de como o monitor foi inserido na rotina, na ordem em que foi feito. Também
+serve para refazer do zero, se preciso. As datas reais estão em [6.1](#61-histórico-da-implantação).
 
 ### Passo 1: criar o app no Microsoft Entra ID
 
@@ -189,6 +209,18 @@ Registro de como o monitor foi montado. Também serve para refazer do zero, se p
    → **Habilitado** → **Grupos de segurança específicos** → `sg-powerbi-api` → **Aplicar**.
 4. Pode levar até 15 min para valer.
 
+**Como saber se o 2b já foi feito** (quem não é admin não vê a configuração). No Cloud Shell:
+
+```bash
+bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh
+```
+
+| Resposta | Significa |
+|---|---|
+| `✅ Opção de locatário do Power BI: LIGADA` | 2b feito (mesmo que liste 0 workspaces) |
+| `⏳ ... AINDA BLOQUEADA (HTTP 401/403)` | Ainda não ligada, ou ligada há menos de 15 min |
+| `❌ O app não conseguiu fazer login` | Problema no ID ou no segredo do app (passo 6), não no admin |
+
 > Para ver quem é o Administrador do Fabric: https://entra.microsoft.com/#view/Microsoft_AAD_IAM/RolesManagementMenuBlade/~/AllRoles
 > → buscar "Fabric" → **clicar no nome** "Administrador do Fabric". Hoje é o Murilo Moreno.
 
@@ -196,6 +228,13 @@ Registro de como o monitor foi montado. Também serve para refazer do zero, se p
 
 Em cada workspace da [seção 5](#5-onde-fica-cada-coisa-links): **Gerenciar acesso** → **+ Adicionar pessoas
 ou grupos** → buscar `monitor-dashboards-pbi` → papel **Colaborador** → **Adicionar**.
+
+**Conferir:** `bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh` tem que listar os 5 workspaces
+(GDC, ZEISS, GIGA+, Tecban, TetraPak).
+
+> Esse script confirma que o app **está** no workspace, mas não mostra o **papel**. Se o card trouxer 🔒
+> com "Monitor vê o relatório, mas não o histórico do modelo", o app entrou como Visualizador: trocar
+> para Colaborador em **Gerenciar acesso**.
 
 > Visualizador **não basta**: ler o histórico e o agendamento de atualização exige Colaborador ou acima.
 > Se um relatório usar um modelo semântico de **outro** workspace, o app precisa de acesso a esse workspace também.
@@ -271,13 +310,45 @@ O script ([scripts/implantar_gcp.sh](../scripts/implantar_gcp.sh)):
 
 Pode ser rodado de novo sem problema: ele só atualiza o que já existe.
 
+Se der certo, aparecem estas linhas (entre outras):
+
+```
+Job [monitor-dashboards] has successfully been deployed.
+schedule: 30 9 * * *
+state: ENABLED
+timeZone: America/Sao_Paulo
+Pronto. Para testar agora: ...
+```
+
 ### Passo 8: testar
 
 ```bash
 gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait
 ```
 
-Em cerca de 1 minuto, o card chega no **Status Dashboards**.
+Em cerca de 1 minuto, o card chega no **Status Dashboards**. A saída esperada no terminal é:
+`Execution [monitor-dashboards-xxxxx] has successfully completed.`
+
+**Comando único para implantar e testar** (o mesmo para publicar qualquer mudança de código):
+
+```bash
+cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/enviar_agora.sh
+```
+
+### 6.1 Histórico da implantação
+
+| Data | Passo | O que aconteceu |
+|---|---|---|
+| 03/12/2026 | — | Projeto criado; código e documentação iniciais |
+| 04/12/2026 | 1 | App `monitor-dashboards-pbi` criado no Entra |
+| 04/12/2026 | 2a | Grupo `sg-powerbi-api` criado; 2b pedido ao Murilo (único Administrador do Fabric) |
+| 04/12/2026 | 4 | Webhook criado no espaço **Status Dashboards** |
+| 04/12/2026 | 5 | Repositório `refmais/monitor-dashboards-pbi` criado e código enviado |
+| 04/12/2026 | 6 | 4 segredos gravados. O segredo do app foi refeito (o primeiro vazou; ver lição no passo 6) |
+| 04/12/2026 | 7 | Job e agendamento criados |
+| 07/12/2026 | 2b | Liberação do Murilo confirmada com `verificar_acesso.sh` |
+| 07/12/2026 | 3 | App adicionado aos 5 workspaces |
+| 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
 
 ## 7. Como incluir ou remover clientes e dashboards
 
@@ -339,7 +410,8 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 
 | Quero… | Comando ou caminho |
 |---|---|
-| Rodar agora, fora do horário | `gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait` |
+| **Enviar o status no Chat agora** | `bash ~/monitor-dashboards-pbi/scripts/enviar_agora.sh` (ou botão EXECUTAR no job; ver 4.1) |
+| Conferir login, liberação e workspaces do app | `bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh` |
 | Ver as últimas execuções | `gcloud run jobs executions list --job monitor-dashboards --region southamerica-east1 --limit 5` |
 | Ver o log de uma execução | Console: [Job no Cloud Run](https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban) → clicar na execução → **Registros** |
 | Pausar o envio diário | `gcloud scheduler jobs pause monitor-dashboards --location southamerica-east1` |
@@ -371,8 +443,10 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 | 🚨 com `HTTP 400` ou `401 em token` | Tenant ID, client ID ou segredo do app errados ou **vencidos** | Conferir com o `chk` (passo 6); se preciso, criar segredo novo (seção 9) |
 | 🚨 com `KeyError: 'PBI_...'` | Segredo não chegou ao job | Rodar `bash scripts/implantar_gcp.sh` de novo |
 | 🔒 em **todos** os dashboards | Configuração de locatário (passo 2b) desligada, ainda propagando, ou app fora do grupo `sg-powerbi-api` | Pedir ao Administrador do Fabric para conferir; esperar 15 min |
-| 🔒 em **um cliente** | App não é Colaborador naquele workspace | Passo 3 no workspace |
-| 🔒 em **um dashboard** | Relatório excluído, movido ou com modelo em outro workspace | Conferir a URL e o workspace do modelo |
+| 🔒 "Monitor sem acesso ao relatório" | App não está no workspace, ou relatório excluído/movido | Passo 3 no workspace; conferir a URL |
+| 🔒 "Monitor vê o relatório, mas não o histórico do modelo" | App entrou como **Visualizador** | Gerenciar acesso → trocar para **Colaborador** |
+| 🔒 "Monitor sem acesso ao modelo semântico" | O modelo fica em **outro workspace** (o card mostra o id e o link) | Passo 3 nesse outro workspace |
+| ❌ "Nível de privacidade das fontes não definido" | O Power Query combina fontes sem nível de privacidade definido | Ver o "O que fazer" do card (Credenciais da fonte → Nível de privacidade → Organizacional) |
 | ❌ "Falha não classificada" | Erro fora do catálogo | Ler a mensagem no histórico do modelo; incluir o padrão em `src/monitor/diagnose.py` (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)) |
 | Erro `PERMISSION_DENIED` no `implantar_gcp.sh` | A conta ferramentas@ sem permissão para criar conta de serviço ou papéis no projeto | Pedir a um *Owner* do projeto `gdc-zeiss-tecban` |
 | `implantar_gcp.sh` para com "Falta o segredo" | Algum dos 4 segredos não existe | Passo 6 |

@@ -31,6 +31,7 @@ O primeiro que casar define a causa.
 | 3 | Tempo limite excedido | `timeout`, `timed out`, `time limit` | Atualização incremental, filtros, mudar horário |
 | 4 | Memória ou capacidade | `memory`, `capacity`, `resourcegovern`, `exceedsmaxsize` | Reduzir o modelo, escalonar horários, subir capacidade |
 | 5 | Limite de requisições | `429`, `throttl`, `quota`, `rate limit`, `concurrent` | Espaçar horários entre modelos que usam a mesma API |
+| 5b | Nível de privacidade não definido | `privacy level`, `Formula.Firewall`, `information is needed in order to combine data` | Credenciais da fonte → Nível de privacidade (Organizacional) em cada fonte |
 | 6 | Fonte indisponível | `unable to connect`, `network`, `connection`, `ssl` | Checar se a fonte está no ar; tentar manual |
 | 7 | Erro na consulta (Power Query) | `Expression.Error`, `DataSource.Error`, `column`, `not found`, `duplicate` | Coluna renomeada, arquivo movido, tipo inválido: abrir o .pbix e atualizar |
 | – | Não classificada | — | Ler a mensagem completa no histórico do modelo |

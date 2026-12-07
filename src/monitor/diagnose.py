@@ -86,6 +86,13 @@ CATALOGO = [
      "Limite de requisições ou atualizações simultâneas",
      "A fonte (API de anúncios, BigQuery etc.) ou o Power BI bloqueou por excesso de chamadas. "
      "Espaçar os horários de atualização entre os modelos que usam a mesma fonte."),
+    ("privacidade",
+     ["privacy level", "formula.firewall", "information is needed in order to combine data",
+      "nível de privacidade", "nivel de privacidade"],
+     "Nível de privacidade das fontes não definido (Power Query combina fontes diferentes)",
+     "No Power BI: Configurações do modelo semântico → Credenciais da fonte de dados → Editar credenciais "
+     "de cada fonte → definir o Nível de privacidade (normalmente Organizacional) → Entrar. "
+     "Se persistir, no .pbix: Arquivo → Opções → Privacidade → ignorar níveis de privacidade e republicar."),
     ("conexao",
      ["unable to connect", "could not connect", "couldn't connect", "network",
       "connection", "server was not found", "host", "ssl", "certificate", "firewall"],
@@ -292,14 +299,35 @@ def avaliar(now: datetime, dataset: dict | None, refreshes: list[dict],
                        "e refazer as credenciais.", **base)
 
 
-def resultado_erro_api(status_http: int, mensagem: str) -> Result:
+def resultado_erro_api(status_http: int, mensagem: str, etapa: str = "relatorio",
+                       workspace_modelo: str | None = None) -> Result:
+    """Traduz erro HTTP da API.
+
+    etapa="relatorio": falhou ao abrir o relatório.
+    etapa="modelo": o relatório abriu, mas a leitura do modelo semântico foi barrada.
+    workspace_modelo: id do workspace do modelo quando ele é DIFERENTE do workspace do relatório.
+    """
+    detalhe = f"HTTP {status_http} ao ler o {'modelo semântico' if etapa == 'modelo' else 'relatório'}"
+    if status_http in (401, 403, 404) and etapa == "modelo":
+        if workspace_modelo:
+            return Result(Status.SEM_ACESSO, "Monitor sem acesso ao modelo semântico",
+                          causa=f"O modelo deste relatório fica em OUTRO workspace (id {workspace_modelo}), "
+                                "onde o app do monitor não foi adicionado.",
+                          acao=f"Abrir https://app.powerbi.com/groups/{workspace_modelo}/list → Gerenciar acesso "
+                               "→ adicionar monitor-dashboards-pbi como Colaborador.",
+                          detalhe=detalhe)
+        return Result(Status.SEM_ACESSO, "Monitor vê o relatório, mas não o histórico do modelo",
+                      causa="O app está no workspace com papel Visualizador. Ler histórico e agendamento "
+                            "de atualização exige Colaborador.",
+                      acao="No workspace: Gerenciar acesso → monitor-dashboards-pbi → trocar o papel para "
+                           "Colaborador.",
+                      detalhe=detalhe)
     if status_http in (401, 403, 404):
         return Result(Status.SEM_ACESSO, "Monitor sem acesso ao relatório",
-                      causa="O service principal não é membro do workspace, ou o relatório foi "
-                            "excluído/movido.",
-                      acao="Adicionar o app do monitor como Colaborador no workspace e conferir a URL.",
-                      detalhe=f"HTTP {status_http}: {mensagem[:160]}")
+                      causa="O app do monitor não está no workspace, ou o relatório foi excluído/movido.",
+                      acao="Adicionar monitor-dashboards-pbi como Colaborador no workspace e conferir a URL.",
+                      detalhe=detalhe)
     return Result(Status.SEM_ACESSO, "Erro ao consultar a API do Power BI",
                   causa="Falha temporária da API do Power BI.",
-                  acao="Verificar na próxima execução; se persistir, olhar o log da action.",
-                  detalhe=f"HTTP {status_http}: {mensagem[:160]}")
+                  acao="Verificar na próxima execução; se persistir, olhar o log do job.",
+                  detalhe=f"{detalhe}: {mensagem[:120]}")

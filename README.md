@@ -73,6 +73,8 @@ src/monitor/gchat.py            monta e envia o card do Google Chat
 src/monitor/main.py             orquestra tudo (CLI)
 .github/workflows/testes.yml   roda os testes a cada push
 Dockerfile, scripts/implantar_gcp.sh   imagem e implantação no Google Cloud
+scripts/enviar_agora.sh         envia o card agora
+scripts/verificar_acesso.sh     confere login do app, liberação do Power BI e workspaces
 tests/                          testes offline (pytest)
 docs/DOCUMENTACAO_TECNICA.md    documentação principal (implantação, operação, problemas)
 docs/DIAGNOSTICOS.md            catálogo de erros
@@ -110,6 +112,17 @@ https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/...
 
 Lembre de adicionar o app do monitor como Colaborador no workspace novo e de rodar
 `bash scripts/implantar_gcp.sh` para a mudança valer (detalhes na [seção 7](docs/DOCUMENTACAO_TECNICA.md#7-como-incluir-ou-remover-clientes-e-dashboards)).
+
+## Enviar o status no Chat agora
+
+No Cloud Shell da ferramentas@:
+
+```bash
+bash ~/monitor-dashboards-pbi/scripts/enviar_agora.sh
+```
+
+Também dá para usar o botão **EXECUTAR** do job no Cloud Run (ver a
+[seção 4.1](docs/DOCUMENTACAO_TECNICA.md#41-enviar-o-status-no-chat-agora-sob-demanda) da documentação).
 
 ## Rodar localmente
 

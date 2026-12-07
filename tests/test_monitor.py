@@ -56,6 +56,9 @@ def test_falha_de_credencial_com_contagem():
     ("", "The operation has been cancelled because there is not enough memory available", "memoria"),
     ("", "Expression.Error: The column 'Data' of the table wasn't found.", "consulta"),
     ("", "Unable to connect to the remote server", "conexao"),
+    ("ModelRefresh_ShortMessage_ProcessingError",
+     "Information is needed in order to combine data. Please specify a privacy level for each data source.",
+     "privacidade"),
     ("XPTO", "algo estranho", "desconhecido"),
 ])
 def test_catalogo(codigo, desc, esperado):
@@ -105,9 +108,14 @@ class FakeClient:
     def get_report(self, ws, rep):
         if rep == "sem-acesso":
             raise PowerBIError(401, "Unauthorized", "/reports")
-        return {"name": f"Relatório {rep}", "datasetId": "ds1", "datasetWorkspaceId": ws, "webUrl": "https://x"}
+        ds_ws = "w-modelo" if rep == "outro-ws" else ws
+        if rep == "outro-ws":
+            return {"name": "R", "datasetId": "ds9", "datasetWorkspaceId": "w-visualizador", "webUrl": "https://x"}
+        return {"name": f"Relatório {rep}", "datasetId": "ds1", "datasetWorkspaceId": ds_ws, "webUrl": "https://x"}
 
     def get_dataset(self, ws, ds):
+        if ws == "w-visualizador":
+            raise PowerBIError(403, "insufficient privileges", "/datasets")
         return DS
 
     def get_refresh_history(self, ws, ds, top=10):
@@ -131,3 +139,12 @@ def test_checar_reaproveita_modelo_e_trata_sem_acesso():
     msg = montar_mensagem(linhas, NOW)
     assert msg["text"].startswith("⚠️ 1 de 3")
     assert msg["cardsV2"][0]["card"]["sections"][0]["header"] == "TECBAN · 2/3 em dia"
+
+
+def test_sem_acesso_ao_modelo_distingue_visualizador_e_outro_workspace():
+    cfg = {"timezone": "America/Sao_Paulo", "defaults": {}, "clientes": [
+        {"nome": "X", "dashboards": [{"workspace_id": "w-visualizador", "report_id": "a"},
+                                     {"workspace_id": "w", "report_id": "outro-ws"}]}]}
+    l1, l2 = checar(FakeClient(), cfg, NOW)
+    assert l1.nome == "Relatório a" and "Visualizador" in l1.resultado.causa
+    assert "OUTRO workspace" in l2.resultado.causa and "w-visualizador" in l2.resultado.causa

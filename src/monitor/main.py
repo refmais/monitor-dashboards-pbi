@@ -47,6 +47,7 @@ def checar(client, cfg: dict, now: datetime) -> list[Linha]:
             nome = d.get("nome") or rep[:8]
             settings = {**defaults, **{k: v for k, v in d.items()
                                        if k in ("max_age_hours", "pending_minutes", "stuck_minutes")}}
+            etapa, ds_ws = "relatorio", ws
             try:
                 report = client.get_report(ws, rep)
                 nome = d.get("nome") or report.get("name") or nome
@@ -54,6 +55,7 @@ def checar(client, cfg: dict, now: datetime) -> list[Linha]:
                 ds_id = report["datasetId"]
                 ds_ws = report.get("datasetWorkspaceId") or ws
                 chave = (ds_ws, ds_id)
+                etapa = "modelo"
                 if chave not in cache:
                     dataset = client.get_dataset(ds_ws, ds_id)
                     refreshable = dataset.get("isRefreshable", True)
@@ -63,7 +65,8 @@ def checar(client, cfg: dict, now: datetime) -> list[Linha]:
                 resultado = cache[chave]
             except PowerBIError as e:
                 log.warning("%s / %s: %s", cliente["nome"], rep, e)
-                resultado = resultado_erro_api(e.status, e.message)
+                resultado = resultado_erro_api(e.status, e.message, etapa,
+                                               ds_ws if ds_ws != ws else None)
             log.info("%-15s %-40s %s %s", cliente["nome"], nome[:40], resultado.icone, resultado.titulo)
             linhas.append(Linha(cliente["nome"], nome, url, resultado))
     return linhas
