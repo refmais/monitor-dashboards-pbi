@@ -24,7 +24,7 @@
 
 ## 1. Por que esta automação existe
 
-Os dashboards de Power BI dos clientes (ZEISS, TETRAPAK, TECBAN, GIGA+ e GOMES DA COSTA) dependem de
+Os dashboards de Power BI dos clientes (ZEISS, TETRAPAK, TECBAN, GIGA+, GOMES DA COSTA e SHEIN) dependem de
 atualizações agendadas que puxam dados de várias fontes (plataformas de mídia, BigQuery, planilhas etc.).
 Quando uma atualização falha, **nada avisa o time**:
 
@@ -32,7 +32,7 @@ Quando uma atualização falha, **nada avisa o time**:
   e esse e-mail se perde fácil;
 - quando a atualização **nem chega a rodar** (dono sem licença, agendamento desligado), não há e-mail nenhum;
 - o problema costuma ser descoberto **pelo cliente**, ao ver números velhos numa reunião ou num report;
-- conferir à mão 11 relatórios em 5 workspaces todos os dias toma tempo e é fácil esquecer.
+- conferir à mão 12 relatórios em 6 workspaces todos os dias toma tempo e é fácil esquecer.
 
 A automação faz essa conferência todo dia às **09:30**, antes do horário em que os clientes normalmente
 abrem os dashboards, e avisa no espaço **Status Dashboards** do Google Chat.
@@ -146,6 +146,7 @@ Leva cerca de 1 minuto e o card chega no espaço **Status Dashboards**.
 | TECBAN | https://app.powerbi.com/groups/881bb279-dd28-4925-98d5-109b5c9c5279/list |
 | GIGA+ | https://app.powerbi.com/groups/233d13b7-a2c8-4037-931b-75edacde5613/list |
 | GOMES DA COSTA | https://app.powerbi.com/groups/317e5c42-dd82-44a8-a3bb-b3441cb980b9/list |
+| SHEIN | https://app.powerbi.com/groups/bf1990ab-85e4-4662-bfdc-6d0a33d838ed/list |
 
 **Google**
 
@@ -229,8 +230,8 @@ bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh
 Em cada workspace da [seção 5](#5-onde-fica-cada-coisa-links): **Gerenciar acesso** → **+ Adicionar pessoas
 ou grupos** → buscar `monitor-dashboards-pbi` → papel **Colaborador** → **Adicionar**.
 
-**Conferir:** `bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh` tem que listar os 5 workspaces
-(GDC, ZEISS, GIGA+, Tecban, TetraPak).
+**Conferir:** `bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh` tem que listar os 6 workspaces
+(GDC, ZEISS, GIGA+, Tecban, TetraPak e o da SHEIN).
 
 > Esse script confirma que o app **está** no workspace, mas não mostra o **papel**. Se o card trouxer 🔒
 > com "Monitor vê o relatório, mas não o histórico do modelo", o app entrou como Visualizador: trocar
@@ -348,6 +349,7 @@ cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/env
 | 04/12/2026 | 7 | Job e agendamento criados |
 | 07/12/2026 | 2b | Liberação do Murilo confirmada com `verificar_acesso.sh` |
 | 07/12/2026 | 3 | App adicionado aos 5 workspaces |
+| 07/12/2026 | 7 (seção 7) | SHEIN incluída (1 relatório); app adicionado como Colaborador no workspace |
 | 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
 
 ## 7. Como incluir ou remover clientes e dashboards

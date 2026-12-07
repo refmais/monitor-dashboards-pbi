@@ -9,7 +9,7 @@ por que a automação existe, o passo a passo com todos os links, como incluir c
 solução de problemas.
 
 Clientes monitorados hoje: **ZEISS (3)**, **TETRAPAK (1)**, **TECBAN (5)**, **GIGA+ (1)** e
-**GOMES DA COSTA (1)**, num total de 11 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
+**GOMES DA COSTA (1)** e **SHEIN (1)**, num total de 12 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
 
 ## Como funciona
 
