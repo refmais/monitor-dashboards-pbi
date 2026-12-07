@@ -53,8 +53,3 @@ clientes:
     dashboards:
       - workspace_id: 317e5c42-dd82-44a8-a3bb-b3441cb980b9
         report_id: c16dcb92-2430-4345-829d-f718aee07301
-
-  - nome: SHEIN
-    dashboards:
-      - workspace_id: bf1990ab-85e4-4662-bfdc-6d0a33d838ed
-        report_id: 86ca692f-4851-495a-b5b9-5f3338208d41
