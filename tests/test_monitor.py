@@ -148,3 +148,61 @@ def test_sem_acesso_ao_modelo_distingue_visualizador_e_outro_workspace():
     l1, l2 = checar(FakeClient(), cfg, NOW)
     assert l1.nome == "Relatório a" and "Visualizador" in l1.resultado.causa
     assert "OUTRO workspace" in l2.resultado.causa and "w-visualizador" in l2.resultado.causa
+
+
+# --- acompanhamento a cada hora ---------------------------------------------
+from zoneinfo import ZoneInfo
+
+from monitor.acompanhamento import decidir, proximo_acompanhamento
+from monitor.diagnose import Result
+from monitor.gchat import Linha
+
+TZ = ZoneInfo("America/Sao_Paulo")
+
+
+def _l(nome, status):
+    return Linha("C", nome, f"https://x/{nome}", Result(status, "t"))
+
+
+def test_proximo_acompanhamento():
+    assert proximo_acompanhamento(datetime(2026, 12, 7, 9, 30, 5, tzinfo=TZ), "18:30") == "às 10:30"
+    assert proximo_acompanhamento(datetime(2026, 12, 7, 11, 16, tzinfo=TZ), "18:30") == "às 11:30"
+    assert proximo_acompanhamento(datetime(2026, 12, 7, 18, 30, 4, tzinfo=TZ), "18:30") == "amanhã às 09:30"
+
+
+def test_fluxo_do_dia():
+    t0930 = datetime(2026, 12, 7, 9, 30, tzinfo=TZ)
+    linhas = [_l("a", Status.OK), _l("b", Status.FALHOU), _l("c", Status.ATUALIZANDO)]
+    msg, est = decidir("completo", linhas, {}, t0930)
+    assert "a cada hora" in msg["text"] and est["encerrado"] is False and len(est["pendentes"]) == 2
+
+    # 10:30: c terminou, b continua -> manda só b e lista c como resolvido
+    linhas = [_l("a", Status.OK), _l("b", Status.FALHOU), _l("c", Status.OK)]
+    msg, est = decidir("acompanhamento", linhas, est, t0930.replace(hour=10))
+    secoes = msg["cardsV2"][0]["card"]["sections"]
+    assert secoes[0]["header"].startswith("Resolvidos") and "c" in secoes[0]["widgets"][0]["decoratedText"]["text"]
+    assert secoes[1]["header"] == "C · 1 pendente(s)"
+    assert msg["text"].startswith("⏳ Ainda há 1 de 3")
+
+    # 11:30: tudo ok -> mensagem final e encerra
+    linhas = [_l("a", Status.OK), _l("b", Status.OK), _l("c", Status.OK)]
+    msg, est = decidir("acompanhamento", linhas, est, t0930.replace(hour=11))
+    assert msg["text"].startswith("✅ Todas as pendências foram resolvidas") and est["encerrado"] is True
+
+    # 12:30: silêncio
+    msg, est2 = decidir("acompanhamento", linhas, est, t0930.replace(hour=12))
+    assert msg is None and est2 == est
+
+
+def test_acompanhamento_silencioso_quando_0930_ja_estava_tudo_ok():
+    t = datetime(2026, 12, 7, 9, 30, tzinfo=TZ)
+    _, est = decidir("completo", [_l("a", Status.OK)], {}, t)
+    msg, _ = decidir("acompanhamento", [_l("a", Status.OK)], est, t.replace(hour=10))
+    assert msg is None
+
+
+def test_estado_de_ontem_nao_vale_hoje():
+    ontem = {"data": "2026-12-06", "pendentes": [], "encerrado": True}
+    msg, _ = decidir("acompanhamento", [_l("b", Status.FALHOU)], ontem,
+                     datetime(2026, 12, 7, 10, 30, tzinfo=TZ))
+    assert msg is not None

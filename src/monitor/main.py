@@ -4,6 +4,7 @@ Uso:
     python -m monitor.main                       # roda e envia
     python -m monitor.main --dry-run             # só imprime o JSON da mensagem
     python -m monitor.main --wait-until 09:30    # se chegar antes, espera até 09:30 (fuso do config)
+    python -m monitor.main --modo acompanhamento # só pendências; silencioso quando tudo já está em dia
 """
 from __future__ import annotations
 
@@ -20,8 +21,10 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from . import estado as estado_mod
+from .acompanhamento import decidir
 from .diagnose import Result, avaliar, resultado_erro_api
-from .gchat import Linha, enviar, mensagem_falha_monitor, montar_mensagem
+from .gchat import Linha, enviar, mensagem_falha_monitor
 from .powerbi import PowerBIClient, PowerBIError
 
 log = logging.getLogger("monitor")
@@ -99,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--dry-run", action="store_true", help="não envia ao Google Chat; imprime o JSON")
     p.add_argument("--wait-until", metavar="HH:MM", help="se adiantado, espera até este horário")
     p.add_argument("--output", help="grava o resultado detalhado em JSON neste caminho")
+    p.add_argument("--modo", choices=["completo", "acompanhamento"],
+                   default=os.environ.get("MONITOR_MODO", "completo"),
+                   help="completo = card com tudo; acompanhamento = só pendências, a cada hora")
     args = p.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -114,7 +120,9 @@ def main(argv: list[str] | None = None) -> int:
         client = PowerBIClient(os.environ["PBI_TENANT_ID"], os.environ["PBI_CLIENT_ID"],
                                os.environ["PBI_CLIENT_SECRET"])
         linhas = checar(client, cfg, now)
-        payload = montar_mensagem(linhas, now.astimezone(tz))
+        estado = estado_mod.carregar()
+        payload, novo_estado = decidir(args.modo, linhas, estado, now.astimezone(tz),
+                                       cfg.get("acompanhamento", {}).get("ultimo_horario", "18:30"))
     except Exception as e:  # o monitor em si quebrou: avisar, nunca ficar em silêncio
         log.exception("Falha no monitor")
         payload = mensagem_falha_monitor(f"{type(e).__name__}: {e}", now.astimezone(tz))
@@ -128,13 +136,21 @@ def main(argv: list[str] | None = None) -> int:
         Path(args.output).write_text(json.dumps(_serializar(linhas), ensure_ascii=False, indent=2),
                                      encoding="utf-8")
 
-    if args.dry_run or not webhook:
+    if payload is None:
+        log.info("Acompanhamento: tudo já estava em dia hoje; nada a enviar")
+    elif args.dry_run or not webhook:
         if not webhook and not args.dry_run:
             log.warning("GCHAT_WEBHOOK_URL não definido; imprimindo em vez de enviar")
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         enviar(webhook, payload)
-        log.info("Mensagem enviada ao Google Chat")
+        log.info("Mensagem enviada ao Google Chat (modo %s)", args.modo)
+
+    if not args.dry_run:
+        try:
+            estado_mod.salvar(novo_estado)
+        except Exception:
+            log.exception("Não consegui salvar o estado (o acompanhamento pode repetir avisos)")
     return 0
 
 

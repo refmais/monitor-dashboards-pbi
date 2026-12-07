@@ -12,6 +12,10 @@ defaults:
   pending_minutes: 30        # horário agendado há menos de X min sem iniciar = "na fila", não falha
   stuck_minutes: 120         # atualização rodando há mais de X min = "possivelmente travada"
 
+acompanhamento:
+  # Enquanto houver pendências, o monitor checa de novo a cada hora (minuto :30) até este horário.
+  ultimo_horario: "18:30"
+
 clientes:
   - nome: ZEISS
     dashboards:

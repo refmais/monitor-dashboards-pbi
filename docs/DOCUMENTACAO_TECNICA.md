@@ -35,7 +35,9 @@ Quando uma atualização falha, **nada avisa o time**:
 - conferir à mão 12 relatórios em 6 workspaces todos os dias toma tempo e é fácil esquecer.
 
 A automação faz essa conferência todo dia às **09:30**, antes do horário em que os clientes normalmente
-abrem os dashboards, e avisa no espaço **Status Dashboards** do Google Chat.
+abrem os dashboards, e avisa no espaço **Status Dashboards** do Google Chat. Se houver pendências, ela
+**volta a checar a cada hora** (10:30 a 18:30) e avisa o que continua pendente e o que já foi resolvido.
+Quando tudo fica em dia, manda um último aviso e para até o dia seguinte.
 
 ## 2. O que se ganha com ela
 
@@ -46,6 +48,7 @@ abrem os dashboards, e avisa no espaço **Status Dashboards** do Google Chat.
 | "Não atualizou" e começa a investigação do zero | **Causa provável** e **o que fazer** já no aviso |
 | Só o dono do modelo recebia e-mail de falha | O time todo vê no mesmo espaço |
 | Agendamento desligado passava despercebido por semanas | Aparece como ⛔ no dia seguinte |
+| Depois de corrigir, alguém tinha que conferir de novo | Checagem automática a cada hora até ficar tudo em dia |
 | Incluir um cliente novo na rotina dependia de alguém lembrar | Uma linha no arquivo de configuração |
 
 Outros pontos:
@@ -57,8 +60,13 @@ Outros pontos:
 
 ```mermaid
 flowchart LR
-    A[Cloud Scheduler<br/>todo dia 09:30] --> B[Job Cloud Run<br/>monitor-dashboards]
+    A[Cloud Scheduler<br/>todo dia 09:30] --> B[Job Cloud Run<br/>monitor-dashboards<br/>card completo]
+    A2[Cloud Scheduler<br/>10:30 a 18:30, de hora em hora] --> B2[Job Cloud Run<br/>monitor-dashboards-acompanhamento<br/>só pendências]
     S[(Secret Manager<br/>4 segredos)] --> B
+    S --> B2
+    M[(Cloud Storage<br/>memória: pendências do dia)] <--> B
+    M <--> B2
+    B2 -->|app monitor-dashboards-pbi| C
     B -->|app monitor-dashboards-pbi| C[API do Power BI]
     C --> D[para cada relatório:<br/>modelo, agendamento<br/>e histórico]
     D --> E[regras de diagnóstico]
@@ -75,6 +83,23 @@ Para cada relatório listado em `config/dashboards.yaml`:
 4. Se não houve, identifica o caso (falhou, não rodou, está rodando, desligado…) e, quando falhou,
    compara a mensagem de erro com um catálogo de causas conhecidas (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)).
 5. Monta um card único com todos os clientes e envia ao Google Chat.
+6. Guarda na memória (Cloud Storage) quais dashboards ficaram pendentes.
+
+**Acompanhamento de hora em hora** (job `monitor-dashboards-acompanhamento`, 10:30 a 18:30):
+
+```
+09:30  card completo ─┬─ tudo em dia ──────────────► dia encerrado; acompanhamento fica em silêncio
+                      └─ há pendências ──► 10:30 checa de novo
+                                             ├─ ainda há pendências ─► manda só as pendências
+                                             │                         + "resolvidos desde a última checagem"
+                                             │                         e checa de novo na hora seguinte
+                                             └─ tudo em dia ─────────► manda "✅ Pendências resolvidas"
+                                                                       e encerra o dia (silêncio)
+18:30  última checagem do dia; o que restar volta no card completo do dia seguinte
+```
+
+🔄 (atualizando) e ⏳ (na fila) contam como pendência. Por isso o acompanhamento também avisa quando
+uma atualização que estava em andamento termina.
 
 **Peças do sistema**
 
@@ -87,8 +112,9 @@ Para cada relatório listado em `config/dashboards.yaml`:
 | Webhook | Endereço que permite postar no espaço do Chat | Google Chat → Status Dashboards |
 | Código | Python, este repositório | GitHub `refmais/monitor-dashboards-pbi` |
 | Segredos | 4 valores (IDs, segredo do app, webhook) | Secret Manager, projeto `gdc-zeiss-tecban` |
-| Job | Executa o código | Cloud Run Jobs, `monitor-dashboards`, região `southamerica-east1` |
-| Agendamento | Dispara o job às 09:30 (America/Sao_Paulo) | Cloud Scheduler, `monitor-dashboards` |
+| Jobs | Executam o código: `monitor-dashboards` (completo) e `monitor-dashboards-acompanhamento` (só pendências) | Cloud Run Jobs, região `southamerica-east1` |
+| Agendamentos | `monitor-dashboards` às 09:30; `monitor-dashboards-acompanhamento` de hora em hora, 10:30 a 18:30 (America/Sao_Paulo) | Cloud Scheduler |
+| Memória | Arquivo `estado.json` com as pendências do dia | Cloud Storage, bucket `gdc-zeiss-tecban-monitor-dashboards` |
 
 ## 4. Como ler o card no Google Chat
 
@@ -107,6 +133,14 @@ primeiro. Cada linha abre o relatório no Power BI.
 | 🔒 | O monitor **não tem acesso** ao relatório | **Sim**: ver [seção 10](#10-solução-de-problemas) |
 | 🚨 | O **próprio monitor** não conseguiu rodar | **Sim**: ver [seção 10](#10-solução-de-problemas) |
 
+**Os três tipos de mensagem**
+
+| Mensagem | Quando chega | O que mostra |
+|---|---|---|
+| **Status de atualização dos dashboards** | 09:30 e envios manuais | Todos os dashboards. Se houver pendências, avisa que haverá acompanhamento de hora em hora |
+| **Acompanhamento das pendências** | De hora em hora (10:30 a 18:30), só se ainda houver pendências | O que foi **resolvido** desde a última checagem e o que **continua pendente** |
+| **Pendências resolvidas** | Na primeira checagem em que tudo fica em dia | Lista do que foi resolvido. Depois disso, silêncio até as 09:30 do dia seguinte |
+
 ### 4.1 Enviar o status no Chat agora (sob demanda)
 
 Além do envio automático das 09:30, dá para mandar o card **a qualquer momento**, por exemplo depois de
@@ -124,7 +158,8 @@ Leva cerca de 1 minuto e o card chega no espaço **Status Dashboards**.
 [job no Cloud Run](https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban)
 → botão **EXECUTAR** no topo → confirme. O card chega em cerca de 1 minuto.
 
-> O envio sob demanda **não** altera o envio automático do dia seguinte.
+> O envio sob demanda **não** altera o envio automático do dia seguinte. Ele atualiza a memória de
+> pendências: o acompanhamento seguinte compara com esse envio.
 
 ## 5. Onde fica cada coisa (links)
 
@@ -159,7 +194,9 @@ Leva cerca de 1 minuto e o card chega no espaço **Status Dashboards**.
 | Segredo `pbi-client-id` | https://console.cloud.google.com/security/secret-manager/secret/pbi-client-id/versions?project=gdc-zeiss-tecban |
 | Segredo `pbi-client-secret` | https://console.cloud.google.com/security/secret-manager/secret/pbi-client-secret/versions?project=gdc-zeiss-tecban |
 | Segredo `gchat-webhook-monitor` | https://console.cloud.google.com/security/secret-manager/secret/gchat-webhook-monitor/versions?project=gdc-zeiss-tecban |
-| Job no Cloud Run (execuções e logs) | https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban |
+| Job no Cloud Run, card completo (execuções e logs) | https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban |
+| Job no Cloud Run, acompanhamento | https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards-acompanhamento/executions?project=gdc-zeiss-tecban |
+| Memória de pendências (Cloud Storage) | https://console.cloud.google.com/storage/browser/gdc-zeiss-tecban-monitor-dashboards?project=gdc-zeiss-tecban |
 | Agendamento (Cloud Scheduler) | https://console.cloud.google.com/cloudscheduler?project=gdc-zeiss-tecban |
 
 **GitHub**
@@ -307,7 +344,10 @@ O script ([scripts/implantar_gcp.sh](../scripts/implantar_gcp.sh)):
 - ativa as APIs (Cloud Run, Scheduler, Secret Manager, Cloud Build, Artifact Registry);
 - cria a conta de serviço `monitor-dashboards@gdc-zeiss-tecban.iam.gserviceaccount.com` e dá a ela leitura dos 4 segredos;
 - gera a imagem a partir do `Dockerfile` e cria/atualiza o job `monitor-dashboards` (até 15 min, 1 nova tentativa);
-- cria/atualiza o agendamento `monitor-dashboards` às 09:30, fuso `America/Sao_Paulo`.
+- cria o bucket `gdc-zeiss-tecban-monitor-dashboards` (memória de pendências) com acesso para a conta de serviço;
+- cria/atualiza o job `monitor-dashboards-acompanhamento` (mesma imagem, modo acompanhamento);
+- cria/atualiza os agendamentos: `monitor-dashboards` às 09:30 e `monitor-dashboards-acompanhamento`
+  de hora em hora das 10:30 às 18:30, fuso `America/Sao_Paulo`.
 
 Pode ser rodado de novo sem problema: ele só atualiza o que já existe.
 
@@ -315,10 +355,12 @@ Se der certo, aparecem estas linhas (entre outras):
 
 ```
 Job [monitor-dashboards] has successfully been deployed.
-schedule: 30 9 * * *
-state: ENABLED
-timeZone: America/Sao_Paulo
-Pronto. Para testar agora: ...
+Job [monitor-dashboards-acompanhamento] has successfully been deployed.
+.../jobs/monitor-dashboards                  30 9 * * *       ENABLED
+.../jobs/monitor-dashboards-acompanhamento   30 10-18 * * *   ENABLED
+Pronto.
+  Card completo:   todo dia 09:30 ...
+  Acompanhamento:  de hora em hora 10:30-18:30, só se houver pendências ...
 ```
 
 ### Passo 8: testar
@@ -350,6 +392,8 @@ cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/env
 | 07/12/2026 | 2b | Liberação do Murilo confirmada com `verificar_acesso.sh` |
 | 07/12/2026 | 3 | App adicionado aos 5 workspaces |
 | 07/12/2026 | 7 (seção 7) | SHEIN incluída (1 relatório); app adicionado como Colaborador no workspace |
+| 07/12/2026 | — | Card com 12 dashboards e nenhum 🔒 (o 403 era o papel do app). 6/12 em dia: ZEISS INSTITUCIONAL, TetraPak e SHEIN com falha; GIGA+ com agendamento desligado; TECBAN Mini B2C e GDC atualizando |
+| 07/12/2026 | — | Acompanhamento de hora em hora (10:30–18:30) até as pendências serem resolvidas |
 | 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
 
 ## 7. Como incluir ou remover clientes e dashboards
@@ -416,9 +460,12 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 | Conferir login, liberação e workspaces do app | `bash ~/monitor-dashboards-pbi/scripts/verificar_acesso.sh` |
 | Ver as últimas execuções | `gcloud run jobs executions list --job monitor-dashboards --region southamerica-east1 --limit 5` |
 | Ver o log de uma execução | Console: [Job no Cloud Run](https://console.cloud.google.com/run/jobs/details/southamerica-east1/monitor-dashboards/executions?project=gdc-zeiss-tecban) → clicar na execução → **Registros** |
-| Pausar o envio diário | `gcloud scheduler jobs pause monitor-dashboards --location southamerica-east1` |
-| Retomar | `gcloud scheduler jobs resume monitor-dashboards --location southamerica-east1` |
-| Mudar o horário (ex.: 09:00 só em dias úteis) | `gcloud scheduler jobs update http monitor-dashboards --location southamerica-east1 --schedule "0 9 * * 1-5"` |
+| Pausar o envio das 09:30 | `gcloud scheduler jobs pause monitor-dashboards --location southamerica-east1` |
+| Pausar o acompanhamento de hora em hora | `gcloud scheduler jobs pause monitor-dashboards-acompanhamento --location southamerica-east1` |
+| Retomar | o mesmo comando, trocando `pause` por `resume` |
+| Mudar o horário do card completo (ex.: 09:00 só em dias úteis) | `gcloud scheduler jobs update http monitor-dashboards --location southamerica-east1 --schedule "0 9 * * 1-5"` |
+| Mudar a janela do acompanhamento (ex.: 10:30 a 17:30) | Em `scripts/implantar_gcp.sh`, `HORARIO_ACOMP="30 10-17 * * *"`; em `config/dashboards.yaml`, `acompanhamento.ultimo_horario: "17:30"`; depois `bash scripts/implantar_gcp.sh` |
+| Rodar o acompanhamento agora | `gcloud run jobs execute monitor-dashboards-acompanhamento --region southamerica-east1 --wait` (fica em silêncio se o dia já estiver encerrado) |
 | Ver o card sem enviar (teste local) | `PYTHONPATH=src python3 -m monitor.main --dry-run` (precisa das variáveis do `.env.example`) |
 
 **Rotina sugerida quando o card trouxer problemas:**
@@ -467,6 +514,14 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 - **Repositório privado** na organização `refmais`.
 
 ## 12. Perguntas frequentes
+
+**O acompanhamento vai mandar mensagem a cada hora o dia todo?** Só enquanto houver pendência. Quando
+tudo fica em dia, ele manda "✅ Pendências resolvidas" uma vez e fica em silêncio até o dia seguinte. Se
+às 09:30 já estiver tudo em dia, ele nem fala.
+
+**E se algo quebrar de novo à tarde, depois de o dia ser encerrado?** O acompanhamento não volta a falar
+naquele dia; a falha aparece no card das 09:30 seguinte. Para ver na hora, use o envio manual (4.1): ele
+reabre o acompanhamento se houver pendência.
 
 **Por que 09:30?** Para dar tempo de os agendamentos da madrugada e do começo da manhã terminarem, e
 avisar antes de os clientes abrirem os dashboards. Dá para mudar (seção 8).

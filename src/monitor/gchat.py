@@ -31,19 +31,43 @@ def _texto_linha(l: Linha) -> str:
     return "<br>".join(partes)
 
 
-def montar_mensagem(linhas: list[Linha], now_local: datetime) -> dict:
+def _secao_resolvidos(resolvidos: list[Linha]) -> dict:
+    widgets = []
+    for l in resolvidos:
+        w = {"decoratedText": {"text": f"✅ <b>{escape(l.cliente)} · {escape(l.nome)}</b><br>"
+                                       f"{escape(l.resultado.titulo)}", "wrapText": True}}
+        if l.url:
+            w["decoratedText"]["onClick"] = {"openLink": {"url": l.url}}
+        widgets.append(w)
+    return {"header": f"Resolvidos desde a última checagem · {len(resolvidos)}", "widgets": widgets}
+
+
+def montar_mensagem(linhas: list[Linha], now_local: datetime, *,
+                    titulo: str = "Status de atualização dos dashboards",
+                    so_pendentes: bool = False,
+                    resolvidos: list[Linha] | None = None,
+                    resumo: str | None = None,
+                    aviso: str | None = None) -> dict:
     total = len(linhas)
     ok = sum(1 for l in linhas if l.resultado.status in EM_DIA)
     problemas = total - ok
 
-    if problemas == 0:
-        resumo = f"✅ Todos os {total} dashboards estão atualizados."
-    else:
-        resumo = f"⚠️ {problemas} de {total} dashboards não estão em dia."
+    if resumo is None:
+        if problemas == 0:
+            resumo = f"✅ Todos os {total} dashboards estão atualizados."
+        else:
+            resumo = f"⚠️ {problemas} de {total} dashboards não estão em dia."
+    if aviso:
+        resumo += f"\n{aviso}"
 
     sections = []
+    if resolvidos:
+        sections.append(_secao_resolvidos(resolvidos))
+
     clientes: dict[str, list[Linha]] = {}
     for l in linhas:
+        if so_pendentes and l.resultado.status in EM_DIA:
+            continue
         clientes.setdefault(l.cliente, []).append(l)
 
     # Clientes com problema primeiro
@@ -56,19 +80,23 @@ def montar_mensagem(linhas: list[Linha], now_local: datetime) -> dict:
             if l.url:
                 w["decoratedText"]["onClick"] = {"openLink": {"url": l.url}}
             widgets.append(w)
-        em_dia = sum(1 for x in itens if x.resultado.status in EM_DIA)
-        sections.append({
-            "header": f"{escape(cliente)} · {em_dia}/{len(itens)} em dia",
-            "widgets": widgets,
-        })
+        if so_pendentes:
+            header = f"{escape(cliente)} · {len(itens)} pendente(s)"
+        else:
+            em_dia = sum(1 for x in itens if x.resultado.status in EM_DIA)
+            header = f"{escape(cliente)} · {em_dia}/{len(itens)} em dia"
+        sections.append({"header": header, "widgets": widgets})
+
+    if not sections:
+        sections.append({"widgets": [{"textParagraph": {"text": "Nenhuma pendência."}}]})
 
     return {
         "text": resumo,
         "cardsV2": [{
-            "cardId": f"status-dashboards-{now_local:%Y%m%d}",
+            "cardId": f"status-dashboards-{now_local:%Y%m%d%H%M}",
             "card": {
                 "header": {
-                    "title": "Status de atualização dos dashboards",
+                    "title": titulo,
                     "subtitle": f"{now_local:%d/%m/%Y %H:%M} · {ok}/{total} em dia",
                 },
                 "sections": sections,

@@ -2,7 +2,9 @@
 
 Todo dia às **09:30 (Brasília)** este projeto confere se os dashboards Power BI dos clientes
 foram atualizados e envia um card num espaço do Google Chat. Quando um dashboard não está em
-dia, o card traz a **causa provável** e **o que fazer**.
+dia, o card traz a **causa provável** e **o que fazer**. Enquanto houver pendências, ele checa de
+novo **a cada hora (10:30 a 18:30)** e avisa o que foi resolvido e o que continua pendente. Quando
+tudo fica em dia, manda um último aviso e para até o dia seguinte.
 
 📘 **Documentação completa:** [docs/DOCUMENTACAO_TECNICA.md](docs/DOCUMENTACAO_TECNICA.md). Ela explica
 por que a automação existe, o passo a passo com todos os links, como incluir clientes, a operação e a
