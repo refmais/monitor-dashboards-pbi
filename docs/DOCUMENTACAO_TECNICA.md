@@ -2,7 +2,7 @@
 
 > Documento principal do projeto. Explica por que a automação existe, como ela funciona, como foi
 > implantada (com todos os links), como incluir clientes e como resolver problemas.
-> Última revisão: 07/12/2026.
+> Última revisão: 07/12/2026 (implantação concluída).
 
 ## Sumário
 
@@ -18,7 +18,8 @@
 10. [Solução de problemas](#10-solução-de-problemas)
 11. [Segurança](#11-segurança)
 12. [Perguntas frequentes](#12-perguntas-frequentes)
-13. [Limitações e próximos passos](#13-limitações-e-próximos-passos)
+13. [Situação na conclusão (07/12/2026)](#13-situação-na-conclusão-07122026)
+14. [Limitações e próximos passos](#14-limitações-e-próximos-passos)
 
 ---
 
@@ -394,6 +395,7 @@ cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/env
 | 07/12/2026 | — | Card com 12 dashboards e nenhum 🔒 (o 403 era o papel do app). 6/12 em dia: ZEISS INSTITUCIONAL, TetraPak e SHEIN com falha; GIGA+ com agendamento desligado; TECBAN Mini B2C e GDC atualizando |
 | 07/12/2026 | — | Acompanhamento de hora em hora (10:30–18:30) até as pendências serem resolvidas |
 | 07/12/2026 | — | SHEIN (Black Friday) retirada do monitor a pedido; o app continua como Colaborador no workspace, caso volte |
+| 07/12/2026 | — | Implantação concluída; documentação final e compilado entregues |
 | 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
 
 ## 7. Como incluir ou remover clientes e dashboards
@@ -513,6 +515,11 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
   **só faz leituras** (relatório, modelo, agendamento e histórico).
 - **Repositório privado** na organização `refmais`.
 
+**Cuidado no Cloud Shell:** selecionar um texto no terminal já copia, e o botão direito cola. Em 07/12, a
+saída de um comando foi colada de volta no terminal e virou comandos (`command not found`, um
+`gcloud run jobs deploy` parado pedindo região). Nada mudou, mas foi preciso Ctrl+C. Para mandar uma saída a
+alguém, selecione e cole no chat, nunca no terminal.
+
 ## 12. Perguntas frequentes
 
 **O acompanhamento vai mandar mensagem a cada hora o dia todo?** Só enquanto houver pendência. Quando
@@ -546,13 +553,31 @@ Secret Manager, no mesmo padrão do motor de reports.
 **Quanto custa?** Praticamente nada: um job de cerca de 1 minuto por dia, um agendamento e 4 segredos,
 todos dentro ou perto das cotas gratuitas do Google Cloud.
 
-## 13. Limitações e próximos passos
+## 13. Situação na conclusão (07/12/2026)
+
+Monitor no ar com 11 dashboards, dois agendamentos ativos e nenhum 🔒. Pendências que eram dos próprios
+dashboards no último card completo antes da conclusão (11:12):
+
+| Dashboard | Situação | Parado desde | Correção |
+|---|---|---|---|
+| TetraPak | ❌ credencial da fonte; agendamento desligado | 01/12 | Credenciais da fonte de dados → entrar de novo; reativar a atualização agendada |
+| ZEISS - INSTITUCIONAL | ❌ nível de privacidade; agendamento desligado | 03/12 | Credenciais da fonte → Nível de privacidade = Organizacional; reativar |
+| GIGA+ 2026 | ⛔ agendamento desligado | 04/12 | Reativar a atualização agendada |
+
+Questões em aberto:
+- [ ] Confirmar no Entra a data de vencimento do segredo do app (prevista para 12/2028).
+- [ ] Conferir a memória de pendências: `gcloud storage cat gs://gdc-zeiss-tecban-monitor-dashboards/estado.json`.
+- [ ] Conferir que a imagem do job está certa (seção 8, ou o comando abaixo) depois da colagem acidental no terminal:
+  `gcloud run jobs describe monitor-dashboards --region southamerica-east1 --format='value(spec.template.spec.template.spec.containers[0].image)'`
+
+## 14. Limitações e próximos passos
 
 - **Dataflows não são checados.** Se um dataflow anterior falhar e o modelo "atualizar com sucesso" sobre
   dados velhos, o dashboard aparece ✅. Próximo passo: checar também os dataflows de cada workspace.
 - **Não verifica a data dos dados**, só se a atualização rodou. Um modelo pode atualizar certinho e a fonte
   estar parada (ex.: conector sem dados novos). Possível evolução: consultar a última data de cada modelo.
 - **Workspaces de clientes em outro tenant** exigiriam um app naquele tenant.
+- **Detalhe dos erros de OAuth** aparece como trecho de JSON cortado no card (causa e correção vêm certas).
 - **Só um espaço de Chat.** Se cada cliente precisar de um espaço próprio, dá para incluir um webhook por cliente.
 
 ---
