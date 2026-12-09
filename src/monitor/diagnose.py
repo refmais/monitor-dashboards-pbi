@@ -5,8 +5,8 @@ Funções puras (sem chamadas de rede) para poderem ser testadas offline.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta
 from enum import Enum
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,7 @@ class Status(str, Enum):
     DESATIVADO = "desativado"
     SEM_ACESSO = "sem_acesso"
     NAO_APLICAVEL = "nao_aplicavel"
+    DADOS_ATRASADOS = "dados_atrasados"
 
 
 ICONES = {
@@ -31,6 +32,7 @@ ICONES = {
     Status.DESATIVADO: "⛔",
     Status.SEM_ACESSO: "🔒",
     Status.NAO_APLICAVEL: "🔗",
+    Status.DADOS_ATRASADOS: "📅",
 }
 
 # Status que contam como "dashboard está em dia" no resumo.
@@ -331,3 +333,58 @@ def resultado_erro_api(status_http: int, mensagem: str, etapa: str = "relatorio"
                   causa="Falha temporária da API do Power BI.",
                   acao="Verificar na próxima execução; se persistir, olhar o log do job.",
                   detalhe=f"{detalhe}: {mensagem[:120]}")
+
+
+# ---------------------------------------------------------------------------
+# Data do dado mais recente (opcional: bloco `dados` do dashboard no YAML)
+# ---------------------------------------------------------------------------
+def consulta_ultima_data(coluna: str) -> str:
+    """DAX que devolve a maior data de uma coluna do modelo, ex.: 'Fato'[DATA]."""
+    return f'EVALUATE ROW("ultima_data", MAX({coluna}))'
+
+
+def ler_ultima_data(linhas: list[dict]) -> date | None:
+    """Lê a resposta de consulta_ultima_data. None quando a coluna está vazia."""
+    if not linhas:
+        return None
+    valor = next(iter(linhas[0].values()), None)
+    if valor in (None, ""):
+        return None
+    return datetime.fromisoformat(str(valor).replace("Z", "+00:00")).date()
+
+
+def avaliar_dados(base: Result, ultima: date | None, atraso_max_dias: int,
+                  now: datetime, fuso: str, coluna: str = "") -> Result:
+    """Completa um resultado ✅ com a data do dado mais recente no modelo.
+
+    atraso_max_dias=1 quer dizer que o modelo tem que ter dado de ontem (ou mais novo).
+    Se não tiver, o dashboard vira 📅: a atualização rodou, mas a origem parou.
+    """
+    hoje = now.astimezone(ZoneInfo(fuso)).date()
+    esperado = hoje - timedelta(days=atraso_max_dias)
+    extras = {**base.extras, "dados_ate": ultima.isoformat() if ultima else None,
+              "dados_esperado": esperado.isoformat()}
+    if ultima and ultima >= esperado:
+        return replace(base, titulo=f"{base.titulo} · dados até {ultima:%d/%m}", extras=extras)
+    if ultima:
+        titulo = f"Dados só até {ultima:%d/%m}, esperado {esperado:%d/%m} · {base.titulo}"
+    else:
+        titulo = f"Modelo sem dados{f' em {coluna}' if coluna else ''} · {base.titulo}"
+    return replace(
+        base, status=Status.DADOS_ATRASADOS, titulo=titulo, extras=extras,
+        causa="O Power BI atualizou, mas a origem não trouxe dados novos: carga parada, "
+              "consulta programada com erro ou planilha sem preencher.",
+        acao="Conferir a origem: cargas no BigQuery (Supermetrics), consultas programadas e abas das "
+             "planilhas. Depois de corrigir, atualizar o modelo no Power BI.")
+
+
+def dados_nao_verificados(base: Result, status_http: int | None) -> Result:
+    """A consulta da data falhou: mantém o status da atualização e avisa no título."""
+    if status_http in (401, 403):
+        motivo = "sem permissão para consultar o modelo"
+    elif status_http == 400:
+        motivo = "consulta recusada; conferir dados.coluna"
+    else:
+        motivo = "falha ao consultar o modelo"
+    return replace(base, titulo=f"{base.titulo} · data dos dados não verificada ({motivo})",
+                   extras={**base.extras, "dados_erro": status_http})

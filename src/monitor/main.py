@@ -23,7 +23,8 @@ import yaml
 
 from . import estado as estado_mod
 from .acompanhamento import decidir
-from .diagnose import Result, avaliar, resultado_erro_api
+from .diagnose import (Result, Status, avaliar, avaliar_dados, consulta_ultima_data,
+                       dados_nao_verificados, ler_ultima_data, resultado_erro_api)
 from .gchat import Linha, enviar, mensagem_falha_monitor
 from .powerbi import PowerBIClient, PowerBIError
 
@@ -38,9 +39,28 @@ def carregar_config(caminho: str | Path) -> dict:
     return cfg
 
 
+def checar_dados(client, ds_ws: str, ds_id: str, cfg_dados: dict, resultado: Result,
+                 now: datetime, fuso: str, cache: dict) -> Result:
+    """Dashboards com o bloco `dados`: confere a data do dado mais recente no modelo."""
+    coluna = str(cfg_dados["coluna"])
+    atraso = int(cfg_dados.get("atraso_max_dias", 1))
+    chave = (ds_ws, ds_id, coluna)
+    try:
+        if chave not in cache:
+            cache[chave] = ler_ultima_data(client.execute_dax(ds_ws, ds_id, consulta_ultima_data(coluna)))
+    except PowerBIError as e:
+        log.warning("Data dos dados não verificada (%s): %s", coluna, e)
+        return dados_nao_verificados(resultado, e.status)
+    except (ValueError, TypeError) as e:  # resposta num formato que não é data
+        log.warning("Data dos dados em formato inesperado (%s): %s", coluna, e)
+        return dados_nao_verificados(resultado, None)
+    return avaliar_dados(resultado, cache[chave], atraso, now, fuso, coluna)
+
+
 def checar(client, cfg: dict, now: datetime) -> list[Linha]:
     defaults = {"timezone": cfg["timezone"], **cfg["defaults"]}
     cache: dict[tuple[str, str], Result] = {}  # vários relatórios podem usar o mesmo modelo
+    cache_dados: dict[tuple[str, str, str], object] = {}
     linhas: list[Linha] = []
 
     for cliente in cfg["clientes"]:
@@ -70,6 +90,11 @@ def checar(client, cfg: dict, now: datetime) -> list[Linha]:
                 log.warning("%s / %s: %s", cliente["nome"], rep, e)
                 resultado = resultado_erro_api(e.status, e.message, etapa,
                                                ds_ws if ds_ws != ws else None)
+            else:
+                # Só faz sentido olhar a data dos dados quando a atualização está em dia.
+                if d.get("dados") and resultado.status is Status.OK:
+                    resultado = checar_dados(client, ds_ws, ds_id, d["dados"], resultado, now,
+                                             cfg["timezone"], cache_dados)
             log.info("%-15s %-40s %s %s", cliente["nome"], nome[:40], resultado.icone, resultado.titulo)
             linhas.append(Linha(cliente["nome"], nome, url, resultado))
     return linhas

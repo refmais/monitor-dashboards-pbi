@@ -8,6 +8,8 @@ A lógica fica em [`src/monitor/diagnose.py`](../src/monitor/diagnose.py).
 último horário agendado que já passou  (ex.: hoje 07:00; numa segunda, a sexta 07:00 se o agendamento é só em dias úteis)
         │
         ├─ houve sucesso terminado depois dele? ─────────────► ✅ Atualizado
+        │     └─ (só com o bloco `dados`) o dado mais recente
+        │        é anterior ao esperado? ────────────────────► 📅 Dados parados
         ├─ a atualização mais recente está rodando? ─────────► 🔄 Atualizando (travada se > 2 h)
         ├─ a mais recente falhou? ───────────────────────────► ❌ Falhou + causa pelo código do erro
         ├─ a mais recente foi cancelada ou desabilitada? ────► ❌ / ⛔
@@ -18,6 +20,11 @@ A lógica fica em [`src/monitor/diagnose.py`](../src/monitor/diagnose.py).
 
 Modelos **sem agendamento** (atualizados por API, Power Automate ou à mão) são aceitos se
 tiveram sucesso nas últimas `max_age_hours` (padrão 24 h).
+
+**Data dos dados (opcional).** Nos dashboards com o bloco `dados` no YAML, depois do ✅ o monitor roda no
+modelo `EVALUATE ROW("ultima_data", MAX(<coluna>))` pela API *executeQueries*. Se a data for anterior a
+hoje menos `atraso_max_dias`, o status vira 📅 (conta como pendência). Se a consulta falhar, o status
+continua ✅ e o título avisa "data dos dados não verificada".
 
 ## Falhas: código do erro → causa provável
 

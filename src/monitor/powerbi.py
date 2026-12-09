@@ -1,6 +1,7 @@
 """Cliente mínimo da API REST do Power BI (autenticação por service principal)."""
 from __future__ import annotations
 
+import json
 import time
 
 import requests
@@ -47,10 +48,11 @@ class PowerBIClient:
         return self._token
 
     # --- HTTP -------------------------------------------------------------
-    def _get(self, path: str, params: dict | None = None) -> dict:
+    def _request(self, method: str, path: str, params: dict | None = None,
+                 body: dict | None = None) -> dict:
         for attempt in range(4):
-            r = self.http.get(f"{API}{path}", params=params, timeout=self.timeout,
-                              headers={"Authorization": f"Bearer {self._access_token()}"})
+            r = self.http.request(method, f"{API}{path}", params=params, json=body, timeout=self.timeout,
+                                  headers={"Authorization": f"Bearer {self._access_token()}"})
             if r.status_code == 429 or r.status_code >= 500:
                 wait = int(r.headers.get("Retry-After", 2 ** attempt * 5))
                 time.sleep(min(wait, 60))
@@ -59,6 +61,9 @@ class PowerBIClient:
                 raise PowerBIError(r.status_code, _short(r.text), path)
             return r.json()
         raise PowerBIError(r.status_code, _short(r.text), path)
+
+    def _get(self, path: str, params: dict | None = None) -> dict:
+        return self._request("GET", path, params=params)
 
     # --- endpoints usados -------------------------------------------------
     def get_report(self, group_id: str, report_id: str) -> dict:
@@ -78,6 +83,22 @@ class PowerBIClient:
             if e.status in (400, 404):  # modelos sem agendamento possível
                 return None
             raise
+
+    def execute_dax(self, group_id: str, dataset_id: str, query: str) -> list[dict]:
+        """Roda uma consulta DAX só de leitura no modelo (API executeQueries).
+
+        Devolve as linhas da primeira tabela do resultado. Exige a opção de locatário
+        "Dataset Execute Queries REST API" ligada e não vale para modelos com RLS ou SSO.
+        """
+        path = f"/groups/{group_id}/datasets/{dataset_id}/executeQueries"
+        corpo = self._request("POST", path, body={"queries": [{"query": query}],
+                                                  "serializerSettings": {"includeNulls": True}})
+        resultado = (corpo.get("results") or [{}])[0]
+        tabela = (resultado.get("tables") or [{}])[0]
+        erro = resultado.get("error") or tabela.get("error")
+        if erro:
+            raise PowerBIError(400, _short(json.dumps(erro, ensure_ascii=False)), path)
+        return tabela.get("rows", [])
 
 
 def _short(text: str, n: int = 300) -> str:

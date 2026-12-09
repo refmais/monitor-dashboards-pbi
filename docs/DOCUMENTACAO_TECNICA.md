@@ -2,7 +2,7 @@
 
 > Documento principal do projeto. Explica por que a automação existe, como ela funciona, como foi
 > implantada (com todos os links), como incluir clientes e como resolver problemas.
-> Última revisão: 07/12/2026 (implantação concluída).
+> Última revisão: 09/12/2026 (checagem da data dos dados).
 
 ## Sumário
 
@@ -83,8 +83,12 @@ Para cada relatório listado em `config/dashboards.yaml`:
 3. Lê o **histórico de atualizações** e verifica se houve sucesso depois desse horário.
 4. Se não houve, identifica o caso (falhou, não rodou, está rodando, desligado…) e, quando falhou,
    compara a mensagem de erro com um catálogo de causas conhecidas (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)).
-5. Monta um card único com todos os clientes e envia ao Google Chat.
-6. Guarda na memória (Cloud Storage) quais dashboards ficaram pendentes.
+5. Se o dashboard tem o bloco `dados` no YAML e a atualização está em dia, consulta no modelo a
+   **data do dado mais recente** (uma consulta DAX só de leitura: `MAX` da coluna configurada). Se ela for
+   mais antiga que o esperado (ex.: no Lens Wipes, ontem), o dashboard vira 📅: a atualização rodou, mas a
+   origem parou. Hoje está ligado só no Dashboard Lens Wipes.
+6. Monta um card único com todos os clientes e envia ao Google Chat.
+7. Guarda na memória (Cloud Storage) quais dashboards ficaram pendentes.
 
 **Acompanhamento de hora em hora** (job `monitor-dashboards-acompanhamento`, 10:30 a 18:30):
 
@@ -109,6 +113,7 @@ uma atualização que estava em andamento termina.
 | App `monitor-dashboards-pbi` | "Usuário robô" que o monitor usa para ler o Power BI | Microsoft Entra ID da R.E.F. |
 | Grupo `sg-powerbi-api` | Grupo que contém o app; é ele que o Power BI libera para usar a API | Microsoft Entra ID |
 | Configuração de locatário | "Service principals can call Fabric public APIs", liberada só para o grupo | Portal de administração do Power BI |
+| Consulta aos modelos | "Dataset Execute Queries REST API" (ligada por padrão). Só é usada pela checagem da data dos dados | Portal de administração do Power BI → Configurações de integração |
 | Acesso aos workspaces | App como **Colaborador** em cada workspace monitorado | Power BI → Gerenciar acesso |
 | Webhook | Endereço que permite postar no espaço do Chat | Google Chat → Status Dashboards |
 | Código | Python, este repositório | GitHub `refmais/monitor-dashboards-pbi` |
@@ -130,9 +135,14 @@ primeiro. Cada linha abre o relatório no Power BI.
 | 🔄 | Atualizando agora. Se passar de 2 h, aparece como "possivelmente travada" | Só se travada |
 | ❌ | A última atualização **falhou**. O card mostra a causa provável, o que fazer e quantas falhas seguidas | **Sim** |
 | ⚠️ | O horário passou e **nada rodou** | **Sim** |
+| 📅 | A atualização rodou, mas os **dados pararam**: a data mais recente no modelo é anterior à esperada. Só nos dashboards com o bloco `dados` | **Sim**: conferir a origem (BigQuery, consultas programadas, planilhas) |
 | ⛔ | **Agendamento desligado** (o Power BI desliga sozinho após 4 falhas seguidas) | **Sim** |
 | 🔒 | O monitor **não tem acesso** ao relatório | **Sim**: ver [seção 10](#10-solução-de-problemas) |
 | 🚨 | O **próprio monitor** não conseguiu rodar | **Sim**: ver [seção 10](#10-solução-de-problemas) |
+
+Nos dashboards com checagem da data dos dados, a linha ✅ traz também a data mais recente, por exemplo
+"Atualizado hoje 07:12 · dados até 08/12". Se a consulta da data falhar, a linha continua ✅ e diz
+"data dos dados não verificada (motivo)"; ver [seção 10](#10-solução-de-problemas).
 
 **Os três tipos de mensagem**
 
@@ -277,6 +287,11 @@ ou grupos** → buscar `monitor-dashboards-pbi` → papel **Colaborador** → **
 > Visualizador **não basta**: ler o histórico e o agendamento de atualização exige Colaborador ou acima.
 > Se um relatório usar um modelo semântico de **outro** workspace, o app precisa de acesso a esse workspace também.
 
+> **Checagem da data dos dados** (bloco `dados`, seção 7): usa a API *executeQueries*, que exige a opção de
+> locatário **Dataset Execute Queries REST API** (Portal de administração → Configurações de integração).
+> Ela vem ligada por padrão. Com o papel Colaborador o app já tem a permissão de *Build* que a API pede.
+> A API não funciona com app em modelos com **RLS** ou **SSO**: nesses, não ligar a checagem.
+
 ### Passo 4: webhook do Google Chat
 
 1. Em https://chat.google.com, abrir o espaço **Status Dashboards**.
@@ -396,6 +411,7 @@ cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/env
 | 07/12/2026 | — | Acompanhamento de hora em hora (10:30–18:30) até as pendências serem resolvidas |
 | 07/12/2026 | — | SHEIN (Black Friday) retirada do monitor a pedido; o app continua como Colaborador no workspace, caso volte |
 | 07/12/2026 | — | Implantação concluída; documentação final e compilado entregues |
+| 09/12/2026 | — | Checagem da data dos dados (bloco `dados`), ligada no Dashboard Lens Wipes: o modelo tem que ter dado de ontem em `'Fato'[DATA]` |
 | 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
 
 ## 7. Como incluir ou remover clientes e dashboards
@@ -451,6 +467,25 @@ gcloud run jobs execute monitor-dashboards --region southamerica-east1 --wait   
 | `max_age_hours` | Idade máxima aceita para modelos **sem agendamento** (atualizados por API ou à mão) | 24 |
 | `pending_minutes` | Tolerância para "na fila" depois do horário agendado | 30 |
 | `stuck_minutes` | A partir de quanto tempo rodando a atualização é considerada travada | 120 |
+| `dados.coluna` | Liga a checagem da data dos dados. Coluna de data do modelo, escrita como em DAX | sem checagem |
+| `dados.atraso_max_dias` | Quantos dias de atraso são aceitos. `1` = tem que ter dado de ontem | 1 |
+
+**Ligar a checagem da data dos dados num dashboard**
+
+```yaml
+      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4   # Dashboard Lens Wipes
+        report_id: ddc9b1cd-b8fa-4bfd-a5b9-c42a481cef9f
+        dados:
+          coluna: "'Fato'[DATA]"      # tabela e coluna de data como aparecem no Power BI
+          atraso_max_dias: 1          # tem que ter dado de ontem
+```
+
+Escolha a coluna de data da **tabela de fatos** (a que recebe os dados novos), nunca a do calendário ou do
+plano, que vão até o futuro. Se a fonte não roda em fim de semana, use `atraso_max_dias: 3`. Depois de mudar,
+publicar como em **4)** acima.
+
+> A checagem olha a maior data do modelo inteiro. Se uma fonte parar e outra continuar trazendo dados,
+> a data máxima não acusa.
 
 ## 8. Operação do dia a dia
 
@@ -474,7 +509,9 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 1. ❌ → seguir o "O que fazer" do card. Depois de corrigir, atualizar o modelo à mão no Power BI.
 2. ⛔ → corrigir a causa (quase sempre credenciais) e **reativar** o agendamento em Configurações do modelo semântico → Atualização agendada.
 3. ⚠️ → disparar atualização manual. Se não iniciar, verificar o dono do modelo (Configurações → **Assumir** / *Take over*) e refazer as credenciais.
-4. Para conferir que resolveu, rodar o monitor na hora (comando acima).
+4. 📅 → a atualização rodou, mas a origem parou. Conferir as cargas no BigQuery, as consultas programadas
+   e as abas das planilhas que alimentam o dashboard. Depois de corrigir, atualizar o modelo no Power BI.
+5. Para conferir que resolveu, rodar o monitor na hora (comando acima).
 
 ## 9. Manutenção programada
 
@@ -501,6 +538,9 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 | ❌ "Falha não classificada" | Erro fora do catálogo | Ler a mensagem no histórico do modelo; incluir o padrão em `src/monitor/diagnose.py` (ver [DIAGNOSTICOS.md](DIAGNOSTICOS.md)) |
 | Erro `PERMISSION_DENIED` no `implantar_gcp.sh` | A conta ferramentas@ sem permissão para criar conta de serviço ou papéis no projeto | Pedir a um *Owner* do projeto `gdc-zeiss-tecban` |
 | `implantar_gcp.sh` para com "Falta o segredo" | Algum dos 4 segredos não existe | Passo 6 |
+| 📅 "Dados só até dd/mm, esperado dd/mm" | A atualização rodou, mas a origem não trouxe dados novos | Conferir a origem (seção 8, rotina 4) |
+| ✅ "…data dos dados não verificada (sem permissão para consultar o modelo)" | Opção "Dataset Execute Queries REST API" desligada, ou modelo com RLS/SSO | Pedir ao Administrador do Fabric para conferir a opção (passo 3, nota); em modelo com RLS/SSO, tirar o bloco `dados` |
+| ✅ "…data dos dados não verificada (consulta recusada; conferir dados.coluna)" | A coluna do bloco `dados` não existe no modelo publicado (nome errado, ou versão nova do relatório ainda não publicada) | Conferir o nome no Power BI Desktop (`'Tabela'[Coluna]`) e republicar o monitor |
 
 ## 11. Segurança
 
@@ -512,7 +552,8 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
   espaço do Chat e criar outro (passo 4).
 - **O que o app consegue fazer:** a liberação de API vale só para o grupo `sg-powerbi-api` e só nos
   workspaces onde ele foi adicionado. O papel Colaborador permitiria editar conteúdo, mas o código
-  **só faz leituras** (relatório, modelo, agendamento e histórico).
+  **só faz leituras** (relatório, modelo, agendamento e histórico e, nos dashboards com o bloco `dados`,
+  uma consulta DAX que lê só a maior data de uma coluna).
 - **Repositório privado** na organização `refmais`.
 
 **Cuidado no Cloud Shell:** selecionar um texto no terminal já copia, e o botão direito cola. Em 07/12, a
@@ -542,6 +583,11 @@ O monitor compara com o **último horário agendado**, não com "hoje".
 
 **E os modelos que não têm agendamento?** São aceitos se tiveram sucesso nas últimas 24 h
 (ajustável com `max_age_hours`).
+
+**Qual a diferença entre ✅ e 📅 se os dois atualizaram?** O ✅ diz que o Power BI atualizou e, nos
+dashboards com checagem de dados, que o dado mais recente é da data esperada. O 📅 diz que o Power BI
+atualizou, mas os dados pararam numa data antiga: o problema está antes do Power BI (carga, consulta
+programada ou planilha).
 
 **Por que alguns relatórios da TECBAN sempre têm o mesmo status?** Porque usam o mesmo modelo semântico.
 O monitor consulta o modelo uma vez e repete o resultado.
@@ -574,8 +620,13 @@ Questões em aberto:
 
 - **Dataflows não são checados.** Se um dataflow anterior falhar e o modelo "atualizar com sucesso" sobre
   dados velhos, o dashboard aparece ✅. Próximo passo: checar também os dataflows de cada workspace.
-- **Não verifica a data dos dados**, só se a atualização rodou. Um modelo pode atualizar certinho e a fonte
-  estar parada (ex.: conector sem dados novos). Possível evolução: consultar a última data de cada modelo.
+- **A data dos dados só é checada nos dashboards com o bloco `dados`** (desde 09/12/2026, só o Dashboard
+  Lens Wipes). Nos outros, um modelo pode atualizar certinho com a fonte parada. Próximo passo: ligar nos
+  demais, o que exige saber a coluna de data da tabela de fatos de cada modelo (seção 7).
+- **A checagem olha a maior data do modelo inteiro.** Se uma fonte parar e outra continuar, não acusa.
+- **Consultas programadas do BigQuery não são checadas.** Uma cópia de planilha pode falhar por semanas
+  sem aviso (aconteceu com o ZEISS Institucional e o B24MAX em nov–dez/2026). Próximo passo combinado:
+  listar no card as consultas programadas com erro nas últimas 24 h.
 - **Workspaces de clientes em outro tenant** exigiriam um app naquele tenant.
 - **Detalhe dos erros de OAuth** aparece como trecho de JSON cortado no card (causa e correção vêm certas).
 - **Só um espaço de Chat.** Se cada cliente precisar de um espaço próprio, dá para incluir um webhook por cliente.

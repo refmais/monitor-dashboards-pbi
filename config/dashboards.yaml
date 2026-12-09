@@ -4,6 +4,9 @@
 # - nome (opcional): se omitido, usa o nome do relatório no Power BI.
 # - max_age_hours (opcional): só vale para modelos SEM agendamento
 #   (atualizados por API, pipeline ou à mão); padrão = defaults.max_age_hours.
+# - dados (opcional): além de ver se a atualização rodou, confere a data do dado mais recente.
+#     coluna: coluna de data no modelo, escrita como em DAX (ex.: "'Fato'[DATA]")
+#     atraso_max_dias: 1 = o modelo tem que ter dado de ontem (padrão 1)
 
 timezone: America/Sao_Paulo
 
@@ -19,8 +22,11 @@ acompanhamento:
 clientes:
   - nome: ZEISS
     dashboards:
-      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4
+      - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4   # Dashboard Lens Wipes
         report_id: ddc9b1cd-b8fa-4bfd-a5b9-c42a481cef9f
+        dados:
+          coluna: "'Fato'[DATA]"
+          atraso_max_dias: 1
       - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4
         report_id: 8352bfd0-7256-4944-9cef-197e507d1c29
       - workspace_id: 89efe498-9f56-4354-b0b4-032f3a88d8f4

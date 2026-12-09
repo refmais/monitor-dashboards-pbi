@@ -11,7 +11,7 @@ por que a automação existe, o passo a passo com todos os links, como incluir c
 solução de problemas.
 
 Clientes monitorados hoje: **ZEISS (3)**, **TETRAPAK (1)**, **TECBAN (5)**, **GIGA+ (1)** e
-e **GOMES DA COSTA (1)**, num total de 11 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
+**GOMES DA COSTA (1)**, num total de 11 relatórios. A lista fica em [`config/dashboards.yaml`](config/dashboards.yaml).
 
 ## Como funciona
 
@@ -31,7 +31,9 @@ flowchart LR
 2. Lê o **agendamento** do modelo e calcula o último horário em que ele deveria ter rodado
    (respeitando os dias da semana e o fuso do agendamento).
 3. Lê o **histórico de atualizações** e compara: houve sucesso depois desse horário?
-4. Se não houve, classifica o motivo:
+4. Nos dashboards com o bloco `dados` no YAML (hoje, o Dashboard Lens Wipes), confere também a
+   **data do dado mais recente** no modelo. Se a atualização rodou mas os dados pararam, o status é 📅.
+5. Se não houve sucesso, classifica o motivo:
 
 | Ícone | Situação | Exemplo de causa provável |
 |---|---|---|
@@ -40,6 +42,7 @@ flowchart LR
 | ⏳ | Agendado há menos de 30 min e ainda na fila | fila da capacidade |
 | ❌ | Última atualização falhou | credencial expirada, gateway offline, timeout, memória, coluna renomeada na fonte… |
 | ⚠️ | Horário passou e nada rodou | dono do modelo sem licença ou desligado, capacidade pausada |
+| 📅 | Atualizou, mas os dados pararam numa data antiga (só nos dashboards com o bloco `dados`) | carga do BigQuery parada, consulta programada com erro, planilha sem preencher |
 | ⛔ | Agendamento desativado | Power BI desligou após 4 falhas seguidas, ou 2 meses sem acesso |
 | 🔒 | Monitor sem acesso | app não é membro do workspace, ou relatório excluído |
 | 🔗 | DirectQuery/Live | sempre atual, nada a checar |
@@ -110,6 +113,9 @@ https://app.powerbi.com/groups/<workspace_id>/reports/<report_id>/...
         report_id: yyyyyyyy-yyyy-yyyy-yyyy-yyyyyyyyyyyy
         nome: Painel de Mídia        # opcional; senão usa o nome do Power BI
         max_age_hours: 48            # opcional; só p/ modelos sem agendamento
+        dados:                       # opcional; confere a data do dado mais recente
+          coluna: "'Fato'[DATA]"     # coluna de data da tabela de fatos, como em DAX
+          atraso_max_dias: 1         # 1 = tem que ter dado de ontem
 ```
 
 Lembre de adicionar o app do monitor como Colaborador no workspace novo e de rodar
@@ -148,5 +154,8 @@ Os logs de cada execução ficam no Cloud Run → Jobs → monitor-dashboards.
 - **Dataflows:** o monitor checa o modelo semântico. Se um dataflow anterior falhar e o modelo
   atualizar "com sucesso" sobre dados velhos, ele aparece como ✅. A checagem de dataflows é
   uma evolução prevista.
+- **Data dos dados:** só é checada nos dashboards com o bloco `dados` e olha a maior data do modelo
+  inteiro; se uma fonte parar e outra continuar, não acusa. Precisa da opção de locatário
+  "Dataset Execute Queries REST API" (ligada por padrão) e não vale para modelos com RLS ou SSO.
 - **Workspaces em outro tenant:** se algum cliente hospeda o workspace no tenant dele, o app
   precisa existir e ter acesso naquele tenant.

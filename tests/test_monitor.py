@@ -206,3 +206,96 @@ def test_estado_de_ontem_nao_vale_hoje():
     msg, _ = decidir("acompanhamento", [_l("b", Status.FALHOU)], ontem,
                      datetime(2026, 12, 7, 10, 30, tzinfo=TZ))
     assert msg is not None
+
+
+# --- data do dado mais recente (bloco `dados`) -------------------------------
+from datetime import date
+
+from monitor.diagnose import avaliar_dados, consulta_ultima_data, dados_nao_verificados, ler_ultima_data
+
+FUSO = "America/Sao_Paulo"
+DADOS = {"coluna": "'Fato'[DATA]", "atraso_max_dias": 1}
+
+
+def _ok():
+    return Result(Status.OK, "Atualizado hoje 07:12")
+
+
+def test_consulta_e_leitura_da_ultima_data():
+    assert consulta_ultima_data("'Fato'[DATA]") == "EVALUATE ROW(\"ultima_data\", MAX('Fato'[DATA]))"
+    assert ler_ultima_data([{"[ultima_data]": "2026-12-02T00:00:00"}]) == date(2026, 12, 2)
+    assert ler_ultima_data([{"[ultima_data]": None}]) is None
+    assert ler_ultima_data([]) is None
+
+
+def test_dados_de_ontem_ficam_ok_e_aparecem_no_titulo():
+    # NOW = 03/12 09:30 em Brasília; com atraso 1 o esperado é 02/12
+    r = avaliar_dados(_ok(), date(2026, 12, 2), 1, NOW, FUSO)
+    assert r.status is Status.OK
+    assert r.titulo == "Atualizado hoje 07:12 · dados até 02/12"
+
+
+def test_dados_parados_viram_pendencia():
+    r = avaliar_dados(_ok(), date(2026, 11, 29), 1, NOW, FUSO)
+    assert r.status is Status.DADOS_ATRASADOS and r.icone == "📅"
+    assert r.titulo == "Dados só até 29/11, esperado 02/12 · Atualizado hoje 07:12"
+    assert "origem" in r.acao and r.extras["dados_ate"] == "2026-11-29"
+
+
+def test_modelo_sem_dados():
+    r = avaliar_dados(_ok(), None, 1, NOW, FUSO, "'Fato'[DATA]")
+    assert r.status is Status.DADOS_ATRASADOS and r.titulo.startswith("Modelo sem dados em 'Fato'[DATA]")
+
+
+def test_dados_nao_verificados_nao_viram_pendencia():
+    r = dados_nao_verificados(_ok(), 403)
+    assert r.status is Status.OK and "sem permissão" in r.titulo
+
+
+class FakeClientDados(FakeClient):
+    def __init__(self, ultima="2026-12-02T00:00:00", erro=None):
+        super().__init__()
+        self.ultima, self.erro, self.consultas = ultima, erro, []
+
+    def execute_dax(self, ws, ds, query):
+        self.consultas.append((ws, ds, query))
+        if self.erro:
+            raise PowerBIError(self.erro, "x", "/executeQueries")
+        return [{"[ultima_data]": self.ultima}]
+
+
+def _cfg_dados():
+    return {"timezone": FUSO, "defaults": {}, "clientes": [
+        {"nome": "ZEISS", "dashboards": [{"workspace_id": "w", "report_id": "a", "dados": DADOS},
+                                         {"workspace_id": "w", "report_id": "b", "dados": DADOS},
+                                         {"workspace_id": "w2", "report_id": "c"}]}]}
+
+
+def test_checar_confere_a_data_so_onde_configurado_e_uma_vez_por_modelo():
+    fake = FakeClientDados()
+    a, b, c = checar(fake, _cfg_dados(), NOW)
+    assert len(fake.consultas) == 1  # a e b usam o mesmo modelo
+    assert a.resultado.titulo.endswith("· dados até 02/12") and b.resultado.status is Status.OK
+    assert "dados até" not in c.resultado.titulo  # sem bloco `dados`
+
+
+def test_checar_dados_parados_entram_no_card_como_pendencia():
+    a, _, _ = checar(FakeClientDados(ultima="2026-11-28T00:00:00"), _cfg_dados(), NOW)
+    assert a.resultado.status is Status.DADOS_ATRASADOS
+    msg = montar_mensagem([a], NOW)
+    assert msg["text"].startswith("⚠️ 1 de 1")
+    assert "📅" in msg["cardsV2"][0]["card"]["sections"][0]["widgets"][0]["decoratedText"]["text"]
+
+
+def test_checar_erro_na_consulta_da_data_nao_derruba_o_status():
+    a, _, _ = checar(FakeClientDados(erro=400), _cfg_dados(), NOW)
+    assert a.resultado.status is Status.OK and "conferir dados.coluna" in a.resultado.titulo
+
+
+def test_data_nao_e_consultada_quando_a_atualizacao_falhou():
+    class Falhou(FakeClientDados):
+        def get_refresh_history(self, ws, ds, top=10):
+            return [ref("Failed", "2026-12-03T10:00:00Z", "2026-12-03T10:01:00Z", {"errorCode": "x"})]
+    fake = Falhou()
+    a, _, _ = checar(fake, _cfg_dados(), NOW)
+    assert a.resultado.status is Status.FALHOU and fake.consultas == []
