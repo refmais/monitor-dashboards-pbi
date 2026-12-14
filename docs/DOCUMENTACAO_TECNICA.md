@@ -410,6 +410,7 @@ cd ~/monitor-dashboards-pbi && bash scripts/implantar_gcp.sh && bash scripts/env
 | 07/12/2026 | — | Card com 12 dashboards e nenhum 🔒 (o 403 era o papel do app). 6/12 em dia: ZEISS INSTITUCIONAL, TetraPak e SHEIN com falha; GIGA+ com agendamento desligado; TECBAN Mini B2C e GDC atualizando |
 | 07/12/2026 | — | Acompanhamento de hora em hora (10:30–18:30) até as pendências serem resolvidas |
 | 07/12/2026 | — | SHEIN (Black Friday) retirada do monitor a pedido; o app continua como Colaborador no workspace, caso volte |
+| 14/12/2026 | — | GDC: relatório "GDC AON 2026- Big Query" recriado na organização do workspace (novo ID 85567b9a…, antes c16dcb92…); `config/dashboards.yaml` atualizado |
 | 07/12/2026 | — | Implantação concluída; documentação final e compilado entregues |
 | 09/12/2026 | — | Checagem da data dos dados (bloco `dados`), ligada no Dashboard Lens Wipes: o modelo tem que ter dado de ontem em `'Fato'[DATA]` |
 | 07/12/2026 | 8 | Primeiro card real: 1/11 em dia. Achou ZEISS INSTITUCIONAL (nível de privacidade) e TetraPak (credenciais) parados desde 03/12 e 01/12, com agendamento desligado; TECBAN, GIGA+ e GDC com 🔒 ao ler o modelo |
@@ -524,6 +525,10 @@ Todos os comandos abaixo são para o Cloud Shell da ferramentas@.
 | Se o Administrador do Fabric mudar | Atualizar a seção 5 | — |
 
 ## 10. Solução de problemas
+
+> **Relatório recriado = ID novo.** Se um relatório for excluído e publicado de novo (ou republicado com
+> outro nome), ele ganha outro `report_id` na URL e o monitor passa a acusar o antigo. Troque o ID em
+> `config/dashboards.yaml` e rode `bash scripts/implantar_gcp.sh`. Renomear no próprio Power BI mantém o ID.
 
 | Sintoma | Causa provável | Como resolver |
 |---|---|---|
